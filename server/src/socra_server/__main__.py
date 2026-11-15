@@ -62,12 +62,33 @@ SERVER_PROBE_TIMEOUT_S = 0.5
 DEFAULT_AGENT_IDLE_S = 15.0
 AGENT_IDLE_S = float(os.environ.get("SOCRA_AGENT_IDLE_S", str(DEFAULT_AGENT_IDLE_S)))
 SW_HIDE = 0
+ALLOC_CONSOLE_MODE_NO_WINDOW = 2
+
+
+def _alloc_windowless_console(kernel32) -> bool:
+    """Windows 11 24H2 and later can create a console session with no window at all.
+    Returns False when the call is missing (older Windows) or fails."""
+    alloc = getattr(kernel32, "AllocConsoleWithOptions", None)
+    if alloc is None:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class AllocConsoleOptions(ctypes.Structure):
+        _fields_ = [("mode", ctypes.c_int), ("useShowWindow", wintypes.BOOL), ("showWindow", wintypes.WORD)]
+
+    options = AllocConsoleOptions(ALLOC_CONSOLE_MODE_NO_WINDOW, False, 0)
+    result = ctypes.c_int(0)
+    return alloc(ctypes.byref(options), ctypes.byref(result)) == 0  # S_OK
 
 
 def _hide_console_for_children(kernel32=None, user32=None, *, platform: str = sys.platform) -> None:
     """Under pythonw (the desktop shortcut) Socra has no console, so every console program it
     starts (Pi, the Claude CLI) would open a terminal window of its own, and closing that
-    window would kill it. One hidden console, inherited by all of them, avoids both."""
+    window would kill it. One windowless console, inherited by all of them, avoids both.
+
+    AllocConsole is only a fallback: when Windows Terminal is the default terminal, it opens
+    a Terminal window that ShowWindow cannot hide."""
     if platform != "win32":
         return
     if kernel32 is None or user32 is None:
@@ -76,6 +97,8 @@ def _hide_console_for_children(kernel32=None, user32=None, *, platform: str = sy
         kernel32, user32 = ctypes.windll.kernel32, ctypes.windll.user32
     if kernel32.GetConsoleWindow():
         return  # started from a terminal: leave it visible
+    if _alloc_windowless_console(kernel32):
+        return
     if kernel32.AllocConsole():
         window = kernel32.GetConsoleWindow()
         if window:
