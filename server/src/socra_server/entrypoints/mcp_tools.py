@@ -34,8 +34,10 @@ def create_mcp() -> FastMCP:
     mcp = FastMCP(
         "socra-server",
         instructions=(
-            "Local oral exam tools. Start with open_page(). Use say() for spoken feedback, "
-            "ask() for questions with optional display-only code, explain() to narrate code while the page highlights the lines being discussed, scene_guide(topic) to learn how to write a scene, present() to narrate a scene whose visuals change step by step, and call get_answer() "
+            "Local oral exam and conversation tools. Start with open_page(). Use say() for spoken feedback, "
+            "ask() for numbered exam questions with optional display-only code, or for a plain "
+            "conversational question (omit index/total; pass options for a decision such as yes/no "
+            "or pick one, which the user can click or say), explain() to narrate code while the page highlights the lines being discussed, scene_guide(topic) to learn how to write a scene, present() to narrate a scene whose visuals change step by step, and call get_answer() "
             "repeatedly while it returns listening. Answers are verbatim transcripts, "
             "not cleaned or rewritten. End with finish()."
         ),
@@ -65,21 +67,29 @@ def create_mcp() -> FastMCP:
     @mcp.tool()
     async def ask(
         question: str,
-        index: int,
-        total: int,
+        index: int | None = None,
+        total: int | None = None,
         glossary: list[str] | None = None,
         code: str | None = None,
+        options: list[str] | None = None,
+        multiple: bool = False,
     ) -> dict:
-        """Use to pose each numbered exam question and begin listening.
+        """Use to pose a numbered exam question, or to ask the user anything in conversation.
 
         question contains only spoken text. Put code-reading snippets in code:
         they are displayed verbatim on the page and are NEVER synthesized.
+        index and total number an exam question (shown as a counter); omit both
+        for a conversational question and the page shows no counter.
+        options (up to 10 distinct non-empty strings) shows buttons for a decision
+        such as yes/no or pick one; the user may click one or answer aloud. multiple
+        lets the user pick several and confirm; it needs options.
         glossary optionally supplies domain terms as Whisper initial_prompt hints.
         Sends the question, speech audio, then listening state. Returns status
-        asked or no_client with a URL. Next, poll get_answer repeatedly while its
-        status is listening; answers are verbatim transcripts, never cleaned.
+        asked, no_client with a URL, or invalid (errors: field and message; nothing
+        was shown, fix the input and call again). Next, poll get_answer repeatedly
+        while its status is listening; answers are verbatim, never cleaned.
         """
-        return await get_app().ask(question, index, total, glossary, code)
+        return await get_app().ask(question, index, total, glossary, code, options, multiple)
 
     @mcp.tool()
     async def explain(code: str, language: str = "", steps: list[dict] | None = None) -> dict:
@@ -114,13 +124,17 @@ def create_mcp() -> FastMCP:
 
     @mcp.tool()
     async def get_answer(wait_s: float = 20) -> dict:
-        """Use after ask to retrieve the student's verbatim spoken transcript.
+        """Use after ask to retrieve the user's verbatim answer.
 
         Waits up to wait_s seconds (clamped to 1–25). Call repeatedly while the
         result is {"status":"listening"}; that means no final answer yet, not an
         error. On {"status":"answered","index":n,"text":...}, text is the
-        verbatim STT transcript, never cleaned, paraphrased or rewritten. Preserve
-        it as received. A no_client result includes the URL; reconnect the page.
+        verbatim STT transcript (or the typed text), never cleaned, paraphrased or
+        rewritten. Preserve it as received. When ask had options, a result may also
+        carry choice, the picked options as a list: always after a click (text is the
+        picks joined with ", "), and after speech only when it unambiguously named
+        one option. Without choice, read text and decide, or ask again.
+        A no_client result includes the URL; reconnect the page.
         """
         return await get_app().get_answer(wait_s)
 

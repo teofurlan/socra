@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from socra_server.domain.options import match_option, parse_options
 from socra_server.domain.session import ExamSession
 from socra_server.domain.scene import Scene, parse_scene, scene_from_walkthrough
 from socra_server.domain.walkthrough import parse_command, parse_walkthrough
@@ -186,6 +187,22 @@ class ModelLoader:
 # Application service
 # ---------------------------------------------------------------------------
 
+def question_message(session: ExamSession) -> dict:
+    """The ``question`` page message for the session's current question."""
+    message: dict = {"type": "question"}
+    if session.question_numbered:
+        message["index"] = session.question_index
+        message["total"] = session.question_total
+    message["text"] = session.question_text
+    if session.question_code is not None:
+        message["code"] = session.question_code
+    if session.question_options:
+        message["options"] = list(session.question_options)
+        if session.question_multiple:
+            message["multiple"] = True
+    return message
+
+
 class ExamApp:
     """Central application service used by both entrypoints."""
 
@@ -210,6 +227,8 @@ class ExamApp:
         # Event set when a final answer arrives; cleared at ask() / reanswer
         self._answer_event: asyncio.Event = asyncio.Event()
         self._answer_generation = 0
+        # Answer-matching index for questions the host did not number
+        self._unnumbered_index = 0
         self._glossary: list[str] | None = None
         self._stt_lock = asyncio.Lock()
         self._playback_done_event: asyncio.Event = asyncio.Event()
@@ -300,25 +319,42 @@ class ExamApp:
     async def ask(
         self,
         question: str,
-        index: int,
-        total: int,
+        index: int | None = None,
+        total: int | None = None,
         glossary: list[str] | None = None,
         code: str | None = None,
+        options: list[str] | None = None,
+        multiple: bool = False,
     ) -> dict:
-        """Show optional code but synthesize only the spoken question text."""
+        """Show optional code but synthesize only the spoken question text.
+
+        Without ``index`` the question is unnumbered: the page shows no counter
+        and an internal running index keeps answer matching working.  Invalid
+        ``options`` (or ``multiple`` without options) are reported back and
+        nothing is shown or spoken.
+        """
+        clean_options, errors = parse_options(options, multiple)
+        if errors:
+            return {"status": "invalid", "errors": errors}
         if not self.channel.is_connected:
             return self._no_client()
         await self.loader.ready()
 
+        numbered = index is not None
+        if index is None:
+            self._unnumbered_index += 1
+            index = self._unnumbered_index
+        total = total or 0
         self._finished = False
-        self.session.set_question(index, total, question, code=code)
+        self.session.set_question(
+            index, total, question, code=code,
+            numbered=numbered, options=clean_options, multiple=multiple,
+        )
         self._answer_generation += 1
         self._glossary = list(glossary) if glossary else None
         self._answer_event.clear()
 
-        message = {"type": "question", "index": index, "total": total, "text": question}
-        if code is not None:
-            message["code"] = code
+        message = question_message(self.session)
         await self.channel.send(message)
         await self._send_state("speaking")
         await self._send_tts_and_wait(question)
@@ -393,9 +429,7 @@ class ExamApp:
         # Fast path: answer already present
         idx = self.session.question_index
         if self.session.has_answer_for(idx):
-            text = self.session.pending_answer
-            await self._send_state("thinking")
-            return {"status": "answered", "index": idx, "text": text}
+            return await self._answered(idx)
 
         remaining = deadline - loop.time()
         if remaining <= 0:
@@ -408,11 +442,16 @@ class ExamApp:
             return {"status": "listening"}
 
         if self.session.has_answer_for(idx):
-            text = self.session.pending_answer
-            await self._send_state("thinking")
-            return {"status": "answered", "index": idx, "text": text}
+            return await self._answered(idx)
 
         return {"status": "listening"}
+
+    async def _answered(self, idx: int) -> dict:
+        result: dict = {"status": "answered", "index": idx, "text": self.session.pending_answer}
+        if self.session.pending_choice:
+            result["choice"] = list(self.session.pending_choice)
+        await self._send_state("thinking")
+        return result
 
     # ------------------------------------------------------------------ #
     # Page → server message handlers                                       #
@@ -467,9 +506,17 @@ class ExamApp:
             })
             await self._send_state("listening")
             return
-        self.session.store_answer(text)
+        self.session.store_answer(text, choice=self._spoken_choice(text))
         await self.channel.send({"type": "transcript", "text": text, "final": True})
         self._answer_event.set()
+
+    def _spoken_choice(self, text: str) -> list[str] | None:
+        """The option a spoken or typed answer unambiguously names; never for multi-select."""
+        session = self.session
+        if not session.question_options or session.question_multiple:
+            return None
+        match = match_option(text, session.question_options)
+        return [match] if match is not None else None
 
     async def handle_answer_text(self, text: str) -> None:
         """Store a typed answer as the final answer, exactly as typed."""
@@ -479,7 +526,28 @@ class ExamApp:
         if self.walkthrough.active:
             await self._route_walkthrough_speech(text)
             return
-        self.session.store_answer(text)
+        self.session.store_answer(text, choice=self._spoken_choice(text))
+        await self.channel.send({"type": "transcript", "text": text, "final": True})
+        self._answer_event.set()
+
+    async def handle_answer_choice(self, choice: object) -> None:
+        """Store options picked on the page; anything that is not a valid pick is ignored."""
+        session = self.session
+        if self._finished or self.walkthrough.active or not session.question_options:
+            return
+        if not isinstance(choice, list) or not choice or not all(isinstance(c, str) for c in choice):
+            logger.warning("Malformed answer_choice (expected a list of option texts)")
+            return
+        picked = set(choice)
+        if len(picked) != len(choice) or not picked <= set(session.question_options):
+            logger.warning("answer_choice names something that is not an option: %r", choice)
+            return
+        if len(picked) > 1 and not session.question_multiple:
+            logger.warning("answer_choice picks several options for a single-choice question")
+            return
+        ordered = [o for o in session.question_options if o in picked]
+        text = ", ".join(ordered)
+        session.store_answer(text, choice=ordered)
         await self.channel.send({"type": "transcript", "text": text, "final": True})
         self._answer_event.set()
 

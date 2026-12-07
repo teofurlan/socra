@@ -17,6 +17,10 @@ class ExamSession:
     question_total: int = 0
     question_text: str = ""
     question_code: str | None = None
+    # False when the host did not number the question (a conversational ask)
+    question_numbered: bool = True
+    question_options: list[str] = dataclasses.field(default_factory=list)
+    question_multiple: bool = False
 
     # Protocol state shown on the page
     turn_state: TurnState = "idle"
@@ -30,19 +34,34 @@ class ExamSession:
     # Index of the question that owns the pending answer
     pending_answer_index: int = -1
 
+    # Options picked for the pending answer, in option order; None when not a pick
+    pending_choice: list[str] | None = None
+
     # ------------------------------------------------------------------ #
     # Mutators                                                             #
     # ------------------------------------------------------------------ #
 
     def set_question(
-        self, index: int, total: int, text: str, code: str | None = None
+        self,
+        index: int,
+        total: int,
+        text: str,
+        code: str | None = None,
+        *,
+        numbered: bool = True,
+        options: list[str] | None = None,
+        multiple: bool = False,
     ) -> None:
         self.question_index = index
         self.question_total = total
         self.question_text = text
         self.question_code = code
+        self.question_numbered = numbered
+        self.question_options = list(options) if options else []
+        self.question_multiple = multiple
         self.pending_answer = None
         self.pending_answer_index = -1
+        self.pending_choice = None
 
     def set_turn_state(self, state: TurnState) -> None:
         self.turn_state = state
@@ -50,15 +69,17 @@ class ExamSession:
     def set_mode(self, mode: TurnMode) -> None:
         self.mode = mode
 
-    def store_answer(self, text: str) -> None:
-        """Store a verbatim transcript as the pending answer for the current question."""
+    def store_answer(self, text: str, choice: list[str] | None = None) -> None:
+        """Store a verbatim answer, and the options it picked, for the current question."""
         self.pending_answer = text
         self.pending_answer_index = self.question_index
+        self.pending_choice = list(choice) if choice else None
 
     def clear_answer(self) -> None:
         """Discard the pending answer (reanswer flow)."""
         self.pending_answer = None
         self.pending_answer_index = -1
+        self.pending_choice = None
 
     def has_answer_for(self, index: int) -> bool:
         return (

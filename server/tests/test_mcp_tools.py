@@ -304,3 +304,346 @@ async def test_malformed_message_does_not_crash(app, channel):
     # App still usable after
     result = await app.say("still alive")
     assert result == {"status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# Conversational ask: optional numbering and options
+# ---------------------------------------------------------------------------
+
+def _question(page: _FakePage) -> dict:
+    return next(m for m in page.messages if m["type"] == "question")
+
+
+@pytest.mark.asyncio
+async def test_ask_without_numbering_sends_no_index_or_total(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+
+    result = await app.ask("Merge it?")
+
+    assert result == {"status": "asked"}
+    assert _question(page) == {"type": "question", "text": "Merge it?"}
+    assert app.session.question_index > 0
+    assert app.session.question_numbered is False
+
+
+@pytest.mark.asyncio
+async def test_unnumbered_asks_use_a_running_counter_for_answers(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+
+    await app.ask("First?")
+    await app.handle_answer_text("a")
+    first = await app.get_answer(wait_s=1)
+    await app.ask("Second?")
+    await app.handle_answer_text("b")
+    second = await app.get_answer(wait_s=1)
+
+    assert (first["text"], second["text"]) == ("a", "b")
+    assert second["index"] > first["index"]
+
+
+@pytest.mark.asyncio
+async def test_ask_with_options_sends_them_and_stores_them(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+
+    await app.ask("Merge?", options=["Yes", "No"])
+
+    assert _question(page) == {"type": "question", "text": "Merge?", "options": ["Yes", "No"]}
+    assert app.session.question_options == ["Yes", "No"]
+
+
+@pytest.mark.asyncio
+async def test_ask_with_multiple_options_sends_the_flag(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+
+    await app.ask("Which?", 1, 2, options=["A", "B"], multiple=True)
+
+    assert _question(page) == {
+        "type": "question", "index": 1, "total": 2, "text": "Which?",
+        "options": ["A", "B"], "multiple": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_numbered_ask_without_options_is_unchanged(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+
+    await app.ask("Q?", 1, 3)
+
+    assert _question(page) == {"type": "question", "index": 1, "total": 3, "text": "Q?"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options, multiple",
+    [
+        ([], False),
+        (["Yes", ""], False),
+        (["Yes", "  "], False),
+        (["Yes", 3], False),
+        (["Yes", "Yes"], False),
+        (["Yes", " yes "], False),
+        ([f"opt{i}" for i in range(11)], False),
+        (None, True),
+    ],
+)
+async def test_ask_with_bad_options_is_invalid_and_sends_nothing(app, channel, options, multiple):
+    page = _FakePage()
+    _connect(channel, page)
+
+    result = await app.ask("Q?", options=options, multiple=multiple)
+
+    assert result["status"] == "invalid"
+    assert result["errors"] and all({"field", "message"} <= set(e) for e in result["errors"])
+    assert page.messages == []
+    assert app.session.question_index == 0
+
+
+@pytest.mark.asyncio
+async def test_ask_strips_option_whitespace(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+
+    await app.ask("Q?", options=["  Yes ", "No"])
+
+    assert _question(page)["options"] == ["Yes", "No"]
+
+
+# ---------------------------------------------------------------------------
+# answer_choice
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_answer_choice_single_returns_choice_and_text(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+    page.messages.clear()
+
+    await app.handle_answer_choice(["No"])
+
+    assert page.messages == [{"type": "transcript", "text": "No", "final": True}]
+    answer = await app.get_answer(wait_s=1)
+    assert answer["status"] == "answered"
+    assert answer["text"] == "No"
+    assert answer["choice"] == ["No"]
+
+
+@pytest.mark.asyncio
+async def test_answer_choice_multiple_joins_in_option_order(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Which?", options=["A", "B", "C"], multiple=True)
+
+    await app.handle_answer_choice(["C", "A"])
+
+    answer = await app.get_answer(wait_s=1)
+    assert answer["text"] == "A, C"
+    assert answer["choice"] == ["A", "C"]
+
+
+@pytest.mark.asyncio
+async def test_answer_choice_event_path_returns_choice(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+
+    waiting = asyncio.create_task(app.get_answer(wait_s=5))
+    await asyncio.sleep(0.05)
+    await app.handle_answer_choice(["Yes"])
+
+    assert (await waiting)["choice"] == ["Yes"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "choice",
+    [[], ["Maybe"], ["Yes", "No"], ["Yes", "Yes"], "Yes", None, [1], ["yes"]],
+)
+async def test_invalid_answer_choice_is_ignored(app, channel, choice):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+    page.messages.clear()
+
+    await app.handle_answer_choice(choice)
+
+    assert page.messages == []
+    assert app.session.pending_answer is None
+
+
+@pytest.mark.asyncio
+async def test_answer_choice_without_options_is_ignored(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Q?", 1, 2)
+
+    await app.handle_answer_choice(["Yes"])
+
+    assert app.session.pending_answer is None
+
+
+@pytest.mark.asyncio
+async def test_answer_choice_after_finish_is_ignored(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+    await app.finish()
+
+    await app.handle_answer_choice(["Yes"])
+
+    assert app.session.pending_answer is None
+
+
+@pytest.mark.asyncio
+async def test_answer_choice_during_walkthrough_is_ignored(app, channel, monkeypatch):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+    monkeypatch.setattr(type(app.walkthrough), "active", property(lambda self: True))
+
+    await app.handle_answer_choice(["Yes"])
+
+    assert app.session.pending_answer is None
+
+
+@pytest.mark.asyncio
+async def test_reanswer_and_new_ask_clear_the_choice(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+    await app.handle_answer_choice(["Yes"])
+
+    await app.handle_reanswer()
+    assert app.session.pending_choice is None
+
+    await app.handle_answer_choice(["No"])
+    await app.ask("Again?", options=["Yes", "No"])
+    assert app.session.pending_choice is None
+    assert (await app.get_answer(wait_s=1))["status"] == "listening"
+
+
+@pytest.mark.asyncio
+async def test_finish_clears_the_choice(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+    await app.handle_answer_choice(["Yes"])
+
+    await app.finish()
+
+    assert app.session.pending_choice is None
+
+
+# ---------------------------------------------------------------------------
+# Spoken and typed answers matched to options
+# ---------------------------------------------------------------------------
+
+async def _speak(app, text: str) -> None:
+    app.loader.stt.reply = text
+    await app.handle_answer_audio(base64.b64encode(make_wav_bytes()).decode())
+
+
+@pytest.mark.asyncio
+async def test_spoken_ordinal_sets_choice_and_keeps_verbatim_text(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+
+    await _speak(app, "la segunda")
+
+    answer = await app.get_answer(wait_s=1)
+    assert answer["text"] == "la segunda"
+    assert answer["choice"] == ["No"]
+
+
+@pytest.mark.asyncio
+async def test_spoken_option_text_sets_choice(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+
+    await _speak(app, "Yes, please")
+
+    answer = await app.get_answer(wait_s=1)
+    assert answer["text"] == "Yes, please"
+    assert answer["choice"] == ["Yes"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spoken", ["maybe later", "yes or no"])
+async def test_unmatched_or_ambiguous_speech_has_no_choice(app, channel, spoken):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+
+    await _speak(app, spoken)
+
+    answer = await app.get_answer(wait_s=1)
+    assert answer["text"] == spoken
+    assert "choice" not in answer
+
+
+@pytest.mark.asyncio
+async def test_spoken_answer_to_multiple_question_has_no_choice(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Which?", options=["A", "B"], multiple=True)
+
+    await _speak(app, "A")
+
+    assert "choice" not in await app.get_answer(wait_s=1)
+
+
+@pytest.mark.asyncio
+async def test_spoken_answer_without_options_has_no_choice(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Q?", 1, 2)
+
+    await _speak(app, "one")
+
+    assert "choice" not in await app.get_answer(wait_s=1)
+
+
+@pytest.mark.asyncio
+async def test_typed_answer_to_options_question_is_matched_too(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+
+    await app.handle_answer_text("la primera")
+
+    answer = await app.get_answer(wait_s=1)
+    assert answer["text"] == "la primera"
+    assert answer["choice"] == ["Yes"]
+
+
+# ---------------------------------------------------------------------------
+# MCP tool surface: schema and guidance for conversational use
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_ask_tool_schema_makes_numbering_optional_and_offers_options():
+    from socra_server.entrypoints.mcp_tools import create_mcp
+
+    tools = {t.name: t for t in await create_mcp().list_tools()}
+    schema = tools["ask"].inputSchema
+
+    assert schema["required"] == ["question"]
+    assert {"index", "total", "options", "multiple"} <= set(schema["properties"])
+    assert "options" in tools["ask"].description
+    assert "choice" in tools["get_answer"].description
+
+
+@pytest.mark.asyncio
+async def test_server_instructions_mention_conversational_use_and_options():
+    from socra_server.entrypoints.mcp_tools import create_mcp
+
+    instructions = create_mcp().instructions or ""
+    assert "conversation" in instructions
+    assert "options" in instructions

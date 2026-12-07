@@ -170,3 +170,43 @@ async def test_connect_and_disconnect_logged_with_code(tmp_path):
     assert "connected" in content.lower()
     assert "disconnected" in content.lower()
     assert "1000" in content
+
+
+async def _reconnect_question(app: ExamApp) -> dict:
+    """Connect a fresh page client and return the question it is sent."""
+    import json
+    from websockets.asyncio.server import serve
+    from socra_server.entrypoints import ws_server as ws_mod
+
+    ws_mod.wire_app(app)
+    async with serve(ws_mod._handle, "127.0.0.1", 0, process_request=ws_mod._check_path) as server:
+        host, port = server.sockets[0].getsockname()[:2]
+        async with connect(f"ws://{host}:{port}/ws") as ws:
+            raw = await asyncio.wait_for(ws.recv(), timeout=2.0)
+            return json.loads(raw)
+
+
+@pytest.mark.asyncio
+async def test_reconnect_resends_options_and_omits_counter_for_unnumbered_question():
+    channel = PageChannel()
+    app = ExamApp(channel=channel, loader=FakeLoader())
+    _connect(channel, _FakePage(app=app))
+
+    await app.ask("Merge it?", options=["Yes", "No"], multiple=True)
+
+    assert await _reconnect_question(app) == {
+        "type": "question", "text": "Merge it?", "options": ["Yes", "No"], "multiple": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_reconnect_resends_options_for_a_numbered_question():
+    channel = PageChannel()
+    app = ExamApp(channel=channel, loader=FakeLoader())
+    _connect(channel, _FakePage(app=app))
+
+    await app.ask("Pick?", 2, 5, options=["A", "B"])
+
+    assert await _reconnect_question(app) == {
+        "type": "question", "index": 2, "total": 5, "text": "Pick?", "options": ["A", "B"],
+    }
