@@ -6,6 +6,7 @@ export type ExamAction =
   | { type: 'set_mode'; mode: TurnMode }
   | { type: 'set_status'; status: ConnectionStatus }
   | { type: 'reanswer' }
+  | { type: 'choice_sent'; choice: string[] }
   | { type: 'reset_transcript' }
   | { type: 'clear_notice' }
 
@@ -13,6 +14,8 @@ export const initialExamState: ExamState = {
   connectionStatus: 'connecting',
   protocolState: 'idle',
   question: null,
+  sentChoice: null,
+  answered: false,
   finished: false,
   transcript: {
     text: '',
@@ -35,11 +38,16 @@ export function examReducer(state: ExamState, action: ExamAction): ExamState {
       return {
         ...state,
         question: {
-          index: action.index,
-          total: action.total,
+          ...(action.id !== undefined ? { id: action.id } : {}),
+          ...(action.index !== undefined ? { index: action.index } : {}),
+          ...(action.total !== undefined ? { total: action.total } : {}),
           text: action.text,
           ...(action.code !== undefined ? { code: action.code } : {}),
+          ...(action.options !== undefined ? { options: action.options } : {}),
+          ...(action.multiple !== undefined ? { multiple: action.multiple } : {}),
         },
+        sentChoice: action.choice ?? null,
+        answered: action.answered === true,
         finished: false,
         transcript: {
           text: '',
@@ -54,6 +62,8 @@ export function examReducer(state: ExamState, action: ExamAction): ExamState {
         ...state,
         protocolState: 'idle',
         question: null,
+        sentChoice: null,
+        answered: false,
         transcript: { text: '', final: false },
         finished: true,
         notice: null,
@@ -79,6 +89,7 @@ export function examReducer(state: ExamState, action: ExamAction): ExamState {
           text: action.text,
           final: action.final,
         },
+        answered: action.final ? true : state.answered,
         // The user's answer releases a scene that ended and is held on screen.
         walkthrough: action.final && state.walkthrough?.status === 'ended' ? null : state.walkthrough,
       }
@@ -105,9 +116,14 @@ export function examReducer(state: ExamState, action: ExamAction): ExamState {
         connectionStatus: action.status,
       }
 
+    case 'choice_sent':
+      return { ...state, sentChoice: action.choice }
+
     case 'reanswer':
       return {
         ...state,
+        sentChoice: null,
+        answered: false,
         transcript: {
           text: '',
           final: false,

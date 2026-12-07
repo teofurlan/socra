@@ -639,4 +639,41 @@ describe('useExamSocket', () => {
       expect(source.stop).toHaveBeenCalled()
     })
   })
+
+  it('sends answer_choice and records it', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    act(() => {
+      ws.simulateMessage({ type: 'question', id: 4, text: 'Merge?', options: ['Yes', 'No'] })
+    })
+    expect(result.current.state.question).toEqual({ id: 4, text: 'Merge?', options: ['Yes', 'No'] })
+
+    act(() => result.current.sendChoice(['Yes']))
+    expect(ws.send).toHaveBeenLastCalledWith('{"type":"answer_choice","id":4,"choice":["Yes"]}')
+    expect(result.current.state.sentChoice).toEqual(['Yes'])
+  })
+
+  it('does not lock the options when the socket is not open and nothing was sent', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    act(() => {
+      ws.simulateMessage({ type: 'question', id: 4, text: 'Merge?', options: ['Yes', 'No'] })
+    })
+    ws.readyState = MockWebSocket.CLOSED
+    ws.send.mockClear()
+
+    act(() => result.current.sendChoice(['Yes']))
+
+    expect(ws.send).not.toHaveBeenCalled()
+    expect(result.current.state.sentChoice).toBeNull()
+  })
+
+  it('answers a mock choice question with the joined options as the transcript', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: true }))
+    act(() => result.current.sendChoice(['A', 'B']))
+    expect(result.current.state.transcript).toEqual({ text: 'A, B', final: true })
+    expect(result.current.state.sentChoice).toEqual(['A', 'B'])
+  })
 })

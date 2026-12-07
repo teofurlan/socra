@@ -144,7 +144,7 @@ async def test_ask_displays_code_but_synthesizes_only_question():
         "glossary": ["thread"], "code": 'print("DISPLAY_ONLY_7291")',
     }) == {"status": "asked"}
     assert page.messages[0] == {
-        "type": "question", "index": 2, "total": 4, "text": "Read this code.",
+        "type": "question", "id": app.session.question_id, "index": 2, "total": 4, "text": "Read this code.",
         "code": 'print("DISPLAY_ONLY_7291")',
     }
     assert [m.get("state") for m in page.messages if m["type"] == "state"] == ["speaking", "listening"]

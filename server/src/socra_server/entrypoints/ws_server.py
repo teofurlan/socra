@@ -16,6 +16,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve, ServerConnection
 from websockets.http11 import Request, Response
 
+from socra_server.app import question_message
 from socra_server.domain.voices import VOICES
 
 LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
@@ -259,15 +260,7 @@ async def _handle(ws: ServerConnection) -> None:
     try:
         session = app.session
         if session.question_index > 0 and not app._finished:
-            q_msg = {
-                "type": "question",
-                "index": session.question_index,
-                "total": session.question_total,
-                "text": session.question_text,
-            }
-            if session.question_code is not None:
-                q_msg["code"] = session.question_code
-            await ws.send(json.dumps(q_msg))
+            await ws.send(json.dumps(question_message(session)))
         await ws.send(json.dumps({"type": "state", "state": session.turn_state}))
         for snapshot_msg in app.walkthrough.snapshot():
             await ws.send(json.dumps(snapshot_msg))
@@ -305,6 +298,8 @@ async def _handle(ws: ServerConnection) -> None:
                         logger.warning("Malformed answer_text (expected text)")
                         continue
                     await app.handle_answer_text(text)
+                elif msg_type == "answer_choice":
+                    await app.handle_answer_choice(msg.get("choice"), msg.get("id"))
                 elif msg_type == "playback_done":
                     seq = msg.get("seq")
                     app.handle_playback_done(seq if isinstance(seq, int) and not isinstance(seq, bool) else None)
