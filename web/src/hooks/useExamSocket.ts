@@ -13,7 +13,7 @@ import { getStoredTurnMode, setStoredTurnMode, getStoredVoice, setStoredVoice } 
 import { sceneMetrics } from '@/lib/sceneMetrics'
 import { useExamAudio } from './useExamAudio'
 
-const MOCK_QUESTIONS: { text: string; code?: string; partialAnswer: string; finalAnswer: string }[] = [
+const MOCK_QUESTIONS: { text: string; code?: string; options?: string[]; multiple?: boolean; partialAnswer: string; finalAnswer: string }[] = [
   {
     text: 'What is the fundamental difference between a process and a thread in modern operating systems?',
     partialAnswer: 'A process is an execution environment with its own memory space...',
@@ -49,6 +49,13 @@ const MOCK_QUESTIONS: { text: string; code?: string; partialAnswer: string; fina
     partialAnswer: 'The client sends SYN, the server responds with SYN-ACK...',
     finalAnswer:
       'The client sends a SYN packet with an initial sequence number. The server responds with a SYN-ACK packet acknowledging the client sequence number and proposing its own. Finally, the client sends an ACK packet back, establishing the bidirectional connection.',
+  },
+  {
+    text: 'Which of these are guaranteed by TCP?',
+    options: ['Ordered delivery', 'Retransmission of lost segments', 'Bounded latency'],
+    multiple: true,
+    partialAnswer: 'Ordered delivery...',
+    finalAnswer: 'Ordered delivery, Retransmission of lost segments',
   },
 ]
 
@@ -108,6 +115,7 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
           total,
           text: qData.text,
           ...(qData.code ? { code: qData.code } : {}),
+          ...(qData.options ? { options: qData.options, ...(qData.multiple ? { multiple: true } : {}) } : {}),
         })
         dispatch({ type: 'state', state: 'speaking' })
 
@@ -229,6 +237,25 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
         return
       }
       send({ type: 'answer_text', text })
+    },
+    [send, clearMockTimers, startMockDriver]
+  )
+
+  /** A clicked option is the answer; the server echoes it back as the transcript. */
+  const sendChoice = useCallback(
+    (choice: string[]) => {
+      dispatch({ type: 'choice_sent', choice })
+      if (isMockActiveRef.current) {
+        clearMockTimers()
+        dispatch({ type: 'transcript', text: choice.join(', '), final: true })
+        mockTimerRef.current = setTimeout(() => {
+          if (!isMockActiveRef.current || unmountedRef.current) return
+          currentQuestionIdxRef.current += 1
+          startMockDriver()
+        }, 2000)
+        return
+      }
+      send({ type: 'answer_choice', choice })
     },
     [send, clearMockTimers, startMockDriver]
   )
@@ -427,6 +454,7 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
     setMode,
     reanswer,
     sendText,
+    sendChoice,
     sendAudio,
     controlWalkthrough,
     getOutputVolume,

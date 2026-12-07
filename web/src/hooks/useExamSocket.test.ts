@@ -639,4 +639,25 @@ describe('useExamSocket', () => {
       expect(source.stop).toHaveBeenCalled()
     })
   })
+
+  it('sends answer_choice and records it', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    act(() => {
+      ws.simulateMessage({ type: 'question', text: 'Merge?', options: ['Yes', 'No'] })
+    })
+    expect(result.current.state.question).toEqual({ text: 'Merge?', options: ['Yes', 'No'] })
+
+    act(() => result.current.sendChoice(['Yes']))
+    expect(ws.send).toHaveBeenLastCalledWith('{"type":"answer_choice","choice":["Yes"]}')
+    expect(result.current.state.sentChoice).toEqual(['Yes'])
+  })
+
+  it('answers a mock choice question with the joined options as the transcript', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: true }))
+    act(() => result.current.sendChoice(['A', 'B']))
+    expect(result.current.state.transcript).toEqual({ text: 'A, B', final: true })
+    expect(result.current.state.sentChoice).toEqual(['A', 'B'])
+  })
 })

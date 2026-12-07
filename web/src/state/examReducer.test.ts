@@ -131,4 +131,23 @@ describe('examReducer', () => {
     const finState = examReducer(stateWithNotice, { type: 'finished' })
     expect(finState.notice).toBeNull()
   })
+
+  it('keeps options and multiple from a question and leaves the counter off when unnumbered', () => {
+    const state = examReducer(initialExamState, {
+      type: 'question',
+      text: 'Merge it?',
+      options: ['Yes', 'No'],
+      multiple: false,
+    })
+    expect(state.question).toEqual({ text: 'Merge it?', options: ['Yes', 'No'], multiple: false })
+    expect(state.question).not.toHaveProperty('index')
+  })
+
+  it('clears the sent choice on a new question and on reanswer, and records it on choice_sent', () => {
+    const sent = examReducer(initialExamState, { type: 'choice_sent', choice: ['Yes'] })
+    expect(sent.sentChoice).toEqual(['Yes'])
+    expect(examReducer(sent, { type: 'reanswer' }).sentChoice).toBeNull()
+    const next = examReducer(sent, { type: 'question', text: 'Next?', options: ['A'] })
+    expect(next.sentChoice).toBeNull()
+  })
 })

@@ -1,12 +1,18 @@
 import React, { useEffect } from 'react'
 import type { QuestionData, TranscriptData, ProtocolState } from '@/types/exam'
 import { RotateCcw } from 'lucide-react'
+import { AnswerOptions } from '@/components/AnswerOptions'
 
 export interface QuestionPanelProps {
   question: QuestionData | null
   transcript: TranscriptData
   protocolState: ProtocolState
   onReanswer: () => void
+  /** The options clicked for this question, once sent. */
+  sentChoice?: string[] | null
+  /** Options are clickable only while an answer is accepted. */
+  canAnswer?: boolean
+  onChoose?: (choice: string[]) => void
 }
 
 /** The question at reading size, then the answer as it is heard. Code lives in the code pane. */
@@ -15,6 +21,9 @@ export const QuestionPanel: React.FC<QuestionPanelProps> = ({
   transcript,
   protocolState,
   onReanswer,
+  sentChoice = null,
+  canAnswer = false,
+  onChoose,
 }) => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -30,13 +39,13 @@ export const QuestionPanel: React.FC<QuestionPanelProps> = ({
 
   return (
     <div data-testid="question-panel" className="flex w-full min-w-0 max-w-[72ch] flex-col gap-5">
-      <section key={question?.index ?? 'none'} className="grid grid-cols-[6ch_minmax(0,1fr)] gap-x-[1.5ch] gap-y-1">
+      <section key={question?.index ?? question?.text ?? 'none'} className="grid grid-cols-[6ch_minmax(0,1fr)] gap-x-[1.5ch] gap-y-1">
         <span className="t-small flex flex-col items-end pt-[0.2em]">
           <span style={{ color: 'var(--accent)' }} aria-hidden="true">
             socra
           </span>
           {/* The top bar shows the progress from tablet width up; phones keep it in the gutter. */}
-          {question && (
+          {question && question.index !== undefined && question.total !== undefined && (
             <span data-testid="question-index" className="tabular-nums md:hidden" style={{ color: 'var(--label-3)' }}>
               <span className="sr-only">Question </span>
               {question.index}/{question.total}
@@ -56,6 +65,16 @@ export const QuestionPanel: React.FC<QuestionPanelProps> = ({
           >
             {question?.text || 'Connecting to examiner server...'}
           </p>
+          {question?.options && question.options.length > 0 && (
+            <AnswerOptions
+              options={question.options}
+              multiple={question.multiple === true}
+              sent={sentChoice}
+              disabled={!canAnswer}
+              resetKey={question}
+              onSubmit={(choice) => onChoose?.(choice)}
+            />
+          )}
         </div>
       </section>
 

@@ -341,4 +341,18 @@ describe('App Integration', () => {
       expect(screen.getByTestId('question-panel')).toHaveTextContent('Why?')
     })
   })
+
+  it('shows no counter for an unnumbered question and sends a clicked option', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const ws = MockWebSocket.instances[0]
+    act(() => {
+      ws.simulateMessage({ type: 'question', text: 'Merge it?', options: ['Yes', 'No'] })
+      ws.simulateMessage({ type: 'state', state: 'listening' })
+    })
+    expect(screen.queryByTestId('question-index')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Question \d/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Yes' }))
+    expect(ws.send).toHaveBeenCalledWith('{"type":"answer_choice","choice":["Yes"]}')
+  })
 })

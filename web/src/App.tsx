@@ -41,7 +41,7 @@ const STATE_LABEL: Record<string, string> = {
 }
 
 export const App: React.FC = () => {
-  const { state, setMode, reanswer, sendText, sendAudio, controlWalkthrough, getOutputVolume, listeningEpoch, voices, setVoice } = useExamSocket()
+  const { state, setMode, reanswer, sendText, sendChoice, sendAudio, controlWalkthrough, getOutputVolume, listeningEpoch, voices, setVoice } = useExamSocket()
 
   const [silenceTimeoutMs, setSilenceTimeoutMs] = useState<number>(getStoredSilenceTimeout)
   const [paletteId, setPaletteId] = useState<string>(getStoredOrbPalette)
@@ -122,7 +122,7 @@ export const App: React.FC = () => {
         chips={
           walkthrough
             ? <Chip mono>Walkthrough</Chip>
-            : question && !state.finished
+            : question && !state.finished && question.index !== undefined && question.total !== undefined
               ? <Chip mono>{`Question ${question.index}/${question.total}`}</Chip>
               : undefined
         }
@@ -194,6 +194,9 @@ export const App: React.FC = () => {
                 transcript={state.transcript}
                 protocolState={state.protocolState}
                 onReanswer={reanswer}
+                sentChoice={state.sentChoice}
+                canAnswer={canAnswer}
+                onChoose={sendChoice}
               />
             )}
           </div>

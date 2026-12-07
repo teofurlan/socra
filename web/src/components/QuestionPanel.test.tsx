@@ -102,4 +102,34 @@ describe('QuestionPanel', () => {
     await user.keyboard('r')
     expect(onReanswer).toHaveBeenCalledTimes(1)
   })
+
+  it('shows no counter when the question is not numbered', () => {
+    render(
+      <QuestionPanel
+        question={{ text: 'Shall we continue?' }}
+        transcript={{ text: '', final: false }}
+        protocolState="listening"
+        onReanswer={vi.fn()}
+      />
+    )
+    expect(screen.queryByTestId('question-index')).not.toBeInTheDocument()
+    expect(screen.getByTestId('question-text')).toHaveTextContent('Shall we continue?')
+  })
+
+  it('renders options under the question and sends a single choice on click', async () => {
+    const user = userEvent.setup()
+    const onChoose = vi.fn()
+    render(
+      <QuestionPanel
+        question={{ text: 'Merge it?', options: ['Yes', 'No'] }}
+        transcript={{ text: '', final: false }}
+        protocolState="listening"
+        onReanswer={vi.fn()}
+        canAnswer
+        onChoose={onChoose}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'No' }))
+    expect(onChoose).toHaveBeenCalledWith(['No'])
+  })
 })
