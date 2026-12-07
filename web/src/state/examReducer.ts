@@ -15,6 +15,7 @@ export const initialExamState: ExamState = {
   protocolState: 'idle',
   question: null,
   sentChoice: null,
+  answered: false,
   finished: false,
   transcript: {
     text: '',
@@ -37,6 +38,7 @@ export function examReducer(state: ExamState, action: ExamAction): ExamState {
       return {
         ...state,
         question: {
+          ...(action.id !== undefined ? { id: action.id } : {}),
           ...(action.index !== undefined ? { index: action.index } : {}),
           ...(action.total !== undefined ? { total: action.total } : {}),
           text: action.text,
@@ -44,7 +46,8 @@ export function examReducer(state: ExamState, action: ExamAction): ExamState {
           ...(action.options !== undefined ? { options: action.options } : {}),
           ...(action.multiple !== undefined ? { multiple: action.multiple } : {}),
         },
-        sentChoice: null,
+        sentChoice: action.choice ?? null,
+        answered: action.answered === true,
         finished: false,
         transcript: {
           text: '',
@@ -60,6 +63,7 @@ export function examReducer(state: ExamState, action: ExamAction): ExamState {
         protocolState: 'idle',
         question: null,
         sentChoice: null,
+        answered: false,
         transcript: { text: '', final: false },
         finished: true,
         notice: null,
@@ -85,6 +89,7 @@ export function examReducer(state: ExamState, action: ExamAction): ExamState {
           text: action.text,
           final: action.final,
         },
+        answered: action.final ? true : state.answered,
         // The user's answer releases a scene that ended and is held on screen.
         walkthrough: action.final && state.walkthrough?.status === 'ended' ? null : state.walkthrough,
       }
@@ -118,6 +123,7 @@ export function examReducer(state: ExamState, action: ExamAction): ExamState {
       return {
         ...state,
         sentChoice: null,
+        answered: false,
         transcript: {
           text: '',
           final: false,

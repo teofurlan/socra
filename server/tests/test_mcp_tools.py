@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import threading
 import pytest
 
 from socra_server.app import ExamApp, PageChannel
@@ -113,7 +114,7 @@ async def test_ask_sends_question_speaking_tts_listening(app, channel):
 
     # question message
     q_msgs = [m for m in page.messages if m["type"] == "question"]
-    assert q_msgs[0] == {"type": "question", "index": 1, "total": 5, "text": "What is a thread?"}
+    assert q_msgs[0] == {"type": "question", "id": app.session.question_id, "index": 1, "total": 5, "text": "What is a thread?"}
 
     # state sequence: speaking … listening
     state_msgs = [m for m in page.messages if m["type"] == "state"]
@@ -322,7 +323,7 @@ async def test_ask_without_numbering_sends_no_index_or_total(app, channel):
     result = await app.ask("Merge it?")
 
     assert result == {"status": "asked"}
-    assert _question(page) == {"type": "question", "text": "Merge it?"}
+    assert _question(page) == {"type": "question", "id": app.session.question_id, "text": "Merge it?"}
     assert app.session.question_index > 0
     assert app.session.question_numbered is False
 
@@ -350,7 +351,9 @@ async def test_ask_with_options_sends_them_and_stores_them(app, channel):
 
     await app.ask("Merge?", options=["Yes", "No"])
 
-    assert _question(page) == {"type": "question", "text": "Merge?", "options": ["Yes", "No"]}
+    assert _question(page) == {
+        "type": "question", "id": app.session.question_id, "text": "Merge?", "options": ["Yes", "No"],
+    }
     assert app.session.question_options == ["Yes", "No"]
 
 
@@ -362,7 +365,7 @@ async def test_ask_with_multiple_options_sends_the_flag(app, channel):
     await app.ask("Which?", 1, 2, options=["A", "B"], multiple=True)
 
     assert _question(page) == {
-        "type": "question", "index": 1, "total": 2, "text": "Which?",
+        "type": "question", "id": app.session.question_id, "index": 1, "total": 2, "text": "Which?",
         "options": ["A", "B"], "multiple": True,
     }
 
@@ -374,7 +377,9 @@ async def test_numbered_ask_without_options_is_unchanged(app, channel):
 
     await app.ask("Q?", 1, 3)
 
-    assert _question(page) == {"type": "question", "index": 1, "total": 3, "text": "Q?"}
+    assert _question(page) == {
+        "type": "question", "id": app.session.question_id, "index": 1, "total": 3, "text": "Q?",
+    }
 
 
 @pytest.mark.asyncio
@@ -424,7 +429,7 @@ async def test_answer_choice_single_returns_choice_and_text(app, channel):
     await app.ask("Merge?", options=["Yes", "No"])
     page.messages.clear()
 
-    await app.handle_answer_choice(["No"])
+    await app.handle_answer_choice(["No"], app.session.question_id)
 
     assert page.messages == [{"type": "transcript", "text": "No", "final": True}]
     answer = await app.get_answer(wait_s=1)
@@ -439,7 +444,7 @@ async def test_answer_choice_multiple_joins_in_option_order(app, channel):
     _connect(channel, page)
     await app.ask("Which?", options=["A", "B", "C"], multiple=True)
 
-    await app.handle_answer_choice(["C", "A"])
+    await app.handle_answer_choice(["C", "A"], app.session.question_id)
 
     answer = await app.get_answer(wait_s=1)
     assert answer["text"] == "A, C"
@@ -454,7 +459,7 @@ async def test_answer_choice_event_path_returns_choice(app, channel):
 
     waiting = asyncio.create_task(app.get_answer(wait_s=5))
     await asyncio.sleep(0.05)
-    await app.handle_answer_choice(["Yes"])
+    await app.handle_answer_choice(["Yes"], app.session.question_id)
 
     assert (await waiting)["choice"] == ["Yes"]
 
@@ -470,7 +475,7 @@ async def test_invalid_answer_choice_is_ignored(app, channel, choice):
     await app.ask("Merge?", options=["Yes", "No"])
     page.messages.clear()
 
-    await app.handle_answer_choice(choice)
+    await app.handle_answer_choice(choice, app.session.question_id)
 
     assert page.messages == []
     assert app.session.pending_answer is None
@@ -482,7 +487,7 @@ async def test_answer_choice_without_options_is_ignored(app, channel):
     _connect(channel, page)
     await app.ask("Q?", 1, 2)
 
-    await app.handle_answer_choice(["Yes"])
+    await app.handle_answer_choice(["Yes"], app.session.question_id)
 
     assert app.session.pending_answer is None
 
@@ -494,7 +499,7 @@ async def test_answer_choice_after_finish_is_ignored(app, channel):
     await app.ask("Merge?", options=["Yes", "No"])
     await app.finish()
 
-    await app.handle_answer_choice(["Yes"])
+    await app.handle_answer_choice(["Yes"], app.session.question_id)
 
     assert app.session.pending_answer is None
 
@@ -506,7 +511,7 @@ async def test_answer_choice_during_walkthrough_is_ignored(app, channel, monkeyp
     await app.ask("Merge?", options=["Yes", "No"])
     monkeypatch.setattr(type(app.walkthrough), "active", property(lambda self: True))
 
-    await app.handle_answer_choice(["Yes"])
+    await app.handle_answer_choice(["Yes"], app.session.question_id)
 
     assert app.session.pending_answer is None
 
@@ -516,12 +521,12 @@ async def test_reanswer_and_new_ask_clear_the_choice(app, channel):
     page = _FakePage()
     _connect(channel, page)
     await app.ask("Merge?", options=["Yes", "No"])
-    await app.handle_answer_choice(["Yes"])
+    await app.handle_answer_choice(["Yes"], app.session.question_id)
 
     await app.handle_reanswer()
     assert app.session.pending_choice is None
 
-    await app.handle_answer_choice(["No"])
+    await app.handle_answer_choice(["No"], app.session.question_id)
     await app.ask("Again?", options=["Yes", "No"])
     assert app.session.pending_choice is None
     assert (await app.get_answer(wait_s=1))["status"] == "listening"
@@ -532,7 +537,7 @@ async def test_finish_clears_the_choice(app, channel):
     page = _FakePage()
     _connect(channel, page)
     await app.ask("Merge?", options=["Yes", "No"])
-    await app.handle_answer_choice(["Yes"])
+    await app.handle_answer_choice(["Yes"], app.session.question_id)
 
     await app.finish()
 
@@ -647,3 +652,110 @@ async def test_server_instructions_mention_conversational_use_and_options():
     instructions = create_mcp().instructions or ""
     assert "conversation" in instructions
     assert "options" in instructions
+
+
+# ---------------------------------------------------------------------------
+# Review findings: click vs in-flight transcription (R1)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_click_during_inflight_transcription_wins(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_stt(wav_bytes, glossary=None):
+        entered.set()
+        release.wait(5)
+        return "yes"
+
+    app.loader.stt.transcribe_with_glossary = slow_stt
+    audio = asyncio.create_task(
+        app.handle_answer_audio(base64.b64encode(make_wav_bytes()).decode())
+    )
+    while not entered.is_set():
+        await asyncio.sleep(0.01)
+
+    await app.handle_answer_choice(["No"], app.session.question_id)
+    release.set()
+    await audio
+
+    answer = await app.get_answer(wait_s=1)
+    assert answer["choice"] == ["No"]
+    assert answer["text"] == "No"
+    finals = [m["text"] for m in page.messages if m["type"] == "transcript" and m.get("final")]
+    assert finals == ["No"]
+
+
+# ---------------------------------------------------------------------------
+# Review findings: question identity (R2), locked answers (R3), numbering (R5)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_question_message_carries_a_monotonic_id(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+
+    await app.ask("First?", options=["Yes", "No"])
+    await app.ask("Second?", 1, 2)
+
+    ids = [m["id"] for m in page.messages if m["type"] == "question"]
+    assert len(ids) == 2 and ids[1] > ids[0]
+    assert ids[1] == app.session.question_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("which", ["previous", "missing", "wrong_type"])
+async def test_answer_choice_for_previous_question_is_ignored(app, channel, which):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+    first_id = app.session.question_id
+    await app.ask("Merge again?", options=["Yes", "No"])
+    page.messages.clear()
+
+    if which == "previous":
+        await app.handle_answer_choice(["Yes"], first_id)
+    elif which == "missing":
+        await app.handle_answer_choice(["Yes"])
+    else:
+        await app.handle_answer_choice(["Yes"], str(app.session.question_id))
+
+    assert page.messages == []
+    assert app.session.pending_answer is None
+
+
+@pytest.mark.asyncio
+async def test_choice_after_answer_already_stored_is_ignored(app, channel):
+    page = _FakePage()
+    _connect(channel, page)
+    await app.ask("Merge?", options=["Yes", "No"])
+    await app.handle_answer_text("no")
+    page.messages.clear()
+
+    await app.handle_answer_choice(["Yes"], app.session.question_id)
+
+    assert page.messages == []
+    answer = await app.get_answer(wait_s=1)
+    assert answer["text"] == "no"
+    assert answer["choice"] == ["No"]
+
+    await app.handle_reanswer()
+    await app.handle_answer_choice(["Yes"], app.session.question_id)
+    assert (await app.get_answer(wait_s=1))["choice"] == ["Yes"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kwargs", [{"index": 2}, {"total": 5}])
+async def test_ask_index_without_total_is_invalid(app, channel, kwargs):
+    page = _FakePage()
+    _connect(channel, page)
+
+    result = await app.ask("Q?", **kwargs)
+
+    assert result["status"] == "invalid"
+    assert {e["field"] for e in result["errors"]} <= {"index", "total"}
+    assert all("together" in e["message"] for e in result["errors"])
+    assert page.messages == []
+    assert app.session.question_index == 0

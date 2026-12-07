@@ -347,12 +347,43 @@ describe('App Integration', () => {
     render(<App />)
     const ws = MockWebSocket.instances[0]
     act(() => {
-      ws.simulateMessage({ type: 'question', text: 'Merge it?', options: ['Yes', 'No'] })
+      ws.simulateMessage({ type: 'question', id: 3, text: 'Merge it?', options: ['Yes', 'No'] })
       ws.simulateMessage({ type: 'state', state: 'listening' })
     })
     expect(screen.queryByTestId('question-index')).not.toBeInTheDocument()
     expect(screen.queryByText(/^Question \d/)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Yes' }))
-    expect(ws.send).toHaveBeenCalledWith('{"type":"answer_choice","choice":["Yes"]}')
+    expect(ws.send).toHaveBeenCalledWith('{"type":"answer_choice","id":3,"choice":["Yes"]}')
+  })
+
+  it('locks the options after a final transcript and unlocks them on re-answer', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const ws = MockWebSocket.instances[0]
+    act(() => {
+      ws.simulateMessage({ type: 'question', id: 3, text: 'Merge it?', options: ['Yes', 'No'] })
+      ws.simulateMessage({ type: 'state', state: 'listening' })
+    })
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeEnabled()
+
+    act(() => ws.simulateMessage({ type: 'transcript', text: 'yes please', final: true }))
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeDisabled()
+
+    await user.click(screen.getByTestId('reanswer-button'))
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeEnabled()
+  })
+
+  it('shows a reloaded question that was already answered with its options locked', () => {
+    render(<App />)
+    const ws = MockWebSocket.instances[0]
+    act(() => {
+      ws.simulateMessage({
+        type: 'question', id: 3, text: 'Merge it?', options: ['Yes', 'No'], answered: true, choice: ['No'],
+      })
+      ws.simulateMessage({ type: 'state', state: 'thinking' })
+    })
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'No' })).toBeDisabled()
+    expect(screen.getByText('Sent: No')).toBeInTheDocument()
   })
 })

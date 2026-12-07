@@ -9,6 +9,8 @@ export type TurnMode = 'auto' | 'push-to-talk'
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'mock' | 'reconnecting' | 'replaced' | 'gone'
 
 export interface QuestionData {
+  /** Server-assigned, increases with every question; a click echoes it so a stale one is ignored. */
+  id?: number
   /** Absent when the host did not number the question; the page then shows no counter. */
   index?: number
   total?: number
@@ -61,7 +63,20 @@ export type WalkthroughMessage =
 // Server -> Client messages
 export type ServerMessage =
   | { type: 'state'; state: ProtocolState }
-  | { type: 'question'; index?: number; total?: number; text: string; code?: string; options?: string[]; multiple?: boolean }
+  | {
+      type: 'question'
+      id?: number
+      index?: number
+      total?: number
+      text: string
+      code?: string
+      options?: string[]
+      multiple?: boolean
+      /** A resent question that already has an answer: its options are shown locked. */
+      answered?: boolean
+      /** The options already picked, when the answer was a click. */
+      choice?: string[]
+    }
   | { type: 'finished' }
   | { type: 'tts_audio'; format: string; data: string; step?: WalkthroughStepInfo & { seq: number } }
   | WalkthroughMessage
@@ -73,7 +88,7 @@ export type ServerMessage =
 export type ClientMessage =
   | { type: 'answer_audio'; format: string; data: string }
   | { type: 'answer_text'; text: string }
-  | { type: 'answer_choice'; choice: string[] }
+  | { type: 'answer_choice'; id?: number; choice: string[] }
   | { type: 'reanswer' }
   | { type: 'mode'; mode: TurnMode }
   | { type: 'playback_done'; seq?: number }
@@ -86,6 +101,8 @@ export interface ExamState {
   question: QuestionData | null
   /** The options clicked for the current question, once sent; cleared by a new question or a re-answer. */
   sentChoice: string[] | null
+  /** The current question already has an answer; its options stay locked until a re-answer. */
+  answered: boolean
   finished: boolean
   transcript: TranscriptData
   mode: TurnMode

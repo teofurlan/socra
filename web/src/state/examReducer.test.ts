@@ -150,4 +150,31 @@ describe('examReducer', () => {
     const next = examReducer(sent, { type: 'question', text: 'Next?', options: ['A'] })
     expect(next.sentChoice).toBeNull()
   })
+
+  it('keeps the question id', () => {
+    const state = examReducer(initialExamState, { type: 'question', id: 7, text: 'Merge it?', options: ['Yes', 'No'] })
+    expect(state.question).toEqual({ id: 7, text: 'Merge it?', options: ['Yes', 'No'] })
+    expect(state.answered).toBe(false)
+  })
+
+  it('shows a resent question that was already answered as locked, with the choice when known', () => {
+    const state = examReducer(initialExamState, {
+      type: 'question', id: 7, text: 'Merge it?', options: ['Yes', 'No'], answered: true, choice: ['No'],
+    })
+    expect(state.answered).toBe(true)
+    expect(state.sentChoice).toEqual(['No'])
+    const spoken = examReducer(initialExamState, { type: 'question', id: 8, text: 'Q?', options: ['A'], answered: true })
+    expect(spoken.answered).toBe(true)
+    expect(spoken.sentChoice).toBeNull()
+  })
+
+  it('marks the question answered on a final transcript until a re-answer or a new question', () => {
+    const asked = examReducer(initialExamState, { type: 'question', id: 1, text: 'Q?', options: ['A', 'B'] })
+    const partial = examReducer(asked, { type: 'transcript', text: 'a', final: false })
+    expect(partial.answered).toBe(false)
+    const answered = examReducer(partial, { type: 'transcript', text: 'a', final: true })
+    expect(answered.answered).toBe(true)
+    expect(examReducer(answered, { type: 'reanswer' }).answered).toBe(false)
+    expect(examReducer(answered, { type: 'question', id: 2, text: 'Next?' }).answered).toBe(false)
+  })
 })

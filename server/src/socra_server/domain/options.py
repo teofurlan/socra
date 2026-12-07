@@ -6,6 +6,8 @@ import unicodedata
 from difflib import SequenceMatcher
 
 FUZZY_THRESHOLD = 0.8
+# Shorter options ("No") sit within 0.8 of common near-words ("now", "not")
+FUZZY_MIN_LENGTH = 4
 MAX_OPTIONS = 10
 
 _ORDINAL_WORDS = {
@@ -56,17 +58,26 @@ def match_option(transcript: str, options: list[str]) -> str | None:
     if not spoken or not options:
         return None
     normalized = [normalize(option) for option in options]
-    nominated: set[int] = set()
-
     position = _ordinal_index(spoken.split())
-    if position is not None and position < len(options):
+    if position is not None and position >= len(options):
+        position = None
+    # The whole answer being exactly one option beats a shorter option contained in it,
+    # unless an ordinal names a different option ("one" for ["Two", "One"] stays ambiguous).
+    exact = [i for i, option in enumerate(normalized) if option == spoken]
+    if len(exact) == 1 and position in (None, exact[0]):
+        return options[exact[0]]
+    nominated: set[int] = set()
+    if position is not None:
         nominated.add(position)
 
     padded = f" {spoken} "
     for i, option in enumerate(normalized):
         if not option:
             continue
-        if f" {option} " in padded or SequenceMatcher(None, spoken, option).ratio() >= FUZZY_THRESHOLD:
+        if f" {option} " in padded or (
+            len(option) >= FUZZY_MIN_LENGTH
+            and SequenceMatcher(None, spoken, option).ratio() >= FUZZY_THRESHOLD
+        ):
             nominated.add(i)
 
     if len(nominated) != 1:

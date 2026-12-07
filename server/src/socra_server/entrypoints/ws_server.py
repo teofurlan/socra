@@ -299,7 +299,7 @@ async def _handle(ws: ServerConnection) -> None:
                         continue
                     await app.handle_answer_text(text)
                 elif msg_type == "answer_choice":
-                    await app.handle_answer_choice(msg.get("choice"))
+                    await app.handle_answer_choice(msg.get("choice"), msg.get("id"))
                 elif msg_type == "playback_done":
                     seq = msg.get("seq")
                     app.handle_playback_done(seq if isinstance(seq, int) and not isinstance(seq, bool) else None)

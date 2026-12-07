@@ -12,6 +12,8 @@ export interface QuestionPanelProps {
   sentChoice?: string[] | null
   /** Options are clickable only while an answer is accepted. */
   canAnswer?: boolean
+  /** The question already has an answer (spoken, typed or clicked); options stay locked. */
+  answered?: boolean
   onChoose?: (choice: string[]) => void
 }
 
@@ -23,6 +25,7 @@ export const QuestionPanel: React.FC<QuestionPanelProps> = ({
   onReanswer,
   sentChoice = null,
   canAnswer = false,
+  answered = false,
   onChoose,
 }) => {
   useEffect(() => {
@@ -39,7 +42,7 @@ export const QuestionPanel: React.FC<QuestionPanelProps> = ({
 
   return (
     <div data-testid="question-panel" className="flex w-full min-w-0 max-w-[72ch] flex-col gap-5">
-      <section key={question?.index ?? question?.text ?? 'none'} className="grid grid-cols-[6ch_minmax(0,1fr)] gap-x-[1.5ch] gap-y-1">
+      <section key={question?.id ?? question?.index ?? question?.text ?? 'none'} className="grid grid-cols-[6ch_minmax(0,1fr)] gap-x-[1.5ch] gap-y-1">
         <span className="t-small flex flex-col items-end pt-[0.2em]">
           <span style={{ color: 'var(--accent)' }} aria-hidden="true">
             socra
@@ -70,7 +73,7 @@ export const QuestionPanel: React.FC<QuestionPanelProps> = ({
               options={question.options}
               multiple={question.multiple === true}
               sent={sentChoice}
-              disabled={!canAnswer}
+              disabled={!canAnswer || answered}
               resetKey={question}
               onSubmit={(choice) => onChoose?.(choice)}
             />

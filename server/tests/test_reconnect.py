@@ -195,7 +195,7 @@ async def test_reconnect_resends_options_and_omits_counter_for_unnumbered_questi
     await app.ask("Merge it?", options=["Yes", "No"], multiple=True)
 
     assert await _reconnect_question(app) == {
-        "type": "question", "text": "Merge it?", "options": ["Yes", "No"], "multiple": True,
+        "id": app.session.question_id, "type": "question", "text": "Merge it?", "options": ["Yes", "No"], "multiple": True,
     }
 
 
@@ -208,5 +208,45 @@ async def test_reconnect_resends_options_for_a_numbered_question():
     await app.ask("Pick?", 2, 5, options=["A", "B"])
 
     assert await _reconnect_question(app) == {
-        "type": "question", "index": 2, "total": 5, "text": "Pick?", "options": ["A", "B"],
+        "id": app.session.question_id, "type": "question", "index": 2, "total": 5, "text": "Pick?", "options": ["A", "B"],
     }
+
+
+@pytest.mark.asyncio
+async def test_reconnect_with_pending_choice_marks_question_answered():
+    channel = PageChannel()
+    app = ExamApp(channel=channel, loader=FakeLoader())
+    _connect(channel, _FakePage(app=app))
+    await app.ask("Merge it?", options=["Yes", "No"])
+    await app.handle_answer_choice(["No"], app.session.question_id)
+
+    assert await _reconnect_question(app) == {
+        "type": "question", "id": app.session.question_id, "text": "Merge it?",
+        "options": ["Yes", "No"], "answered": True, "choice": ["No"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_reconnect_with_spoken_answer_marks_answered_without_choice():
+    channel = PageChannel()
+    app = ExamApp(channel=channel, loader=FakeLoader())
+    _connect(channel, _FakePage(app=app))
+    await app.ask("Merge it?", options=["Yes", "No"])
+    await app.handle_answer_text("let me think about it")
+
+    message = await _reconnect_question(app)
+
+    assert message["answered"] is True
+    assert "choice" not in message
+
+
+@pytest.mark.asyncio
+async def test_reconnect_after_reanswer_is_not_marked_answered():
+    channel = PageChannel()
+    app = ExamApp(channel=channel, loader=FakeLoader())
+    _connect(channel, _FakePage(app=app))
+    await app.ask("Merge it?", options=["Yes", "No"])
+    await app.handle_answer_choice(["No"], app.session.question_id)
+    await app.handle_reanswer()
+
+    assert "answered" not in await _reconnect_question(app)

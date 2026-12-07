@@ -242,8 +242,11 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
   )
 
   /** A clicked option is the answer; the server echoes it back as the transcript. */
+  const questionId = state.question?.id
   const sendChoice = useCallback(
     (choice: string[]) => {
+      // Lock the options only when the click really went out; a closed socket sent nothing.
+      if (!isMockActiveRef.current && socketRef.current?.readyState !== WebSocket.OPEN) return
       dispatch({ type: 'choice_sent', choice })
       if (isMockActiveRef.current) {
         clearMockTimers()
@@ -255,9 +258,9 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
         }, 2000)
         return
       }
-      send({ type: 'answer_choice', choice })
+      send({ type: 'answer_choice', id: questionId, choice })
     },
-    [send, clearMockTimers, startMockDriver]
+    [send, questionId, clearMockTimers, startMockDriver]
   )
 
   /** Pause, repeat, go back, skip or stop the walkthrough; the clip in the air is silenced at once. */

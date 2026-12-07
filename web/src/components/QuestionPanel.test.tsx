@@ -132,4 +132,45 @@ describe('QuestionPanel', () => {
     await user.click(screen.getByRole('button', { name: 'No' }))
     expect(onChoose).toHaveBeenCalledWith(['No'])
   })
+
+  it('does not carry a picked option into the next question with the same text', async () => {
+    const user = userEvent.setup()
+    const onChoose = vi.fn()
+    const transcript = { text: '', final: false }
+    const first: QuestionData = { id: 1, text: 'Continue?', options: ['Yes', 'No'] }
+    const second: QuestionData = { id: 2, text: 'Continue?', options: ['Maybe', 'Later'] }
+    const { rerender } = render(
+      <QuestionPanel question={first} transcript={transcript} protocolState="listening" onReanswer={vi.fn()} canAnswer onChoose={onChoose} />
+    )
+    await user.click(screen.getByRole('button', { name: 'Yes' }))
+    rerender(
+      <QuestionPanel question={first} transcript={transcript} protocolState="listening" onReanswer={vi.fn()} canAnswer sentChoice={['Yes']} onChoose={onChoose} />
+    )
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeDisabled()
+
+    rerender(
+      <QuestionPanel question={second} transcript={transcript} protocolState="listening" onReanswer={vi.fn()} canAnswer sentChoice={null} onChoose={onChoose} />
+    )
+
+    for (const name of ['Maybe', 'Later']) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toBeEnabled()
+      expect(button).toHaveAttribute('aria-pressed', 'false')
+    }
+  })
+
+  it('locks the options once the question is answered', () => {
+    render(
+      <QuestionPanel
+        question={{ id: 1, text: 'Continue?', options: ['Yes', 'No'] }}
+        transcript={{ text: 'yes', final: true }}
+        protocolState="thinking"
+        onReanswer={vi.fn()}
+        canAnswer
+        answered
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'No' })).toBeDisabled()
+  })
 })

@@ -272,7 +272,7 @@ async def test_ws_answer_choice_is_the_final_answer(ws_bundle):
         msgs = await _collect(ws, 4)
         assert next(m for m in msgs if m["type"] == "question")["options"] == ["Yes", "No"]
 
-        await ws.send(json.dumps({"type": "answer_choice", "choice": ["No"]}))
+        await ws.send(json.dumps({"type": "answer_choice", "id": ws_bundle.app.session.question_id, "choice": ["No"]}))
 
         msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=2))
         assert msg == {"type": "transcript", "text": "No", "final": True}
@@ -288,14 +288,14 @@ async def test_ws_invalid_answer_choice_is_ignored(ws_bundle):
         await ws_bundle.app.ask("Merge?", options=["Yes", "No"])
         await _collect(ws, 4)
 
-        await ws.send(json.dumps({"type": "answer_choice", "choice": ["Maybe"]}))
-        await ws.send(json.dumps({"type": "answer_choice", "choice": "Yes"}))
-        await ws.send(json.dumps({"type": "answer_choice"}))
+        await ws.send(json.dumps({"type": "answer_choice", "id": ws_bundle.app.session.question_id, "choice": ["Maybe"]}))
+        await ws.send(json.dumps({"type": "answer_choice", "id": ws_bundle.app.session.question_id, "choice": "Yes"}))
+        await ws.send(json.dumps({"type": "answer_choice", "id": ws_bundle.app.session.question_id}))
         await asyncio.sleep(0.1)
 
         assert ws_bundle.app.session.pending_answer is None
         # The connection survives and a later valid pick still works
-        await ws.send(json.dumps({"type": "answer_choice", "choice": ["Yes"]}))
+        await ws.send(json.dumps({"type": "answer_choice", "id": ws_bundle.app.session.question_id, "choice": ["Yes"]}))
         msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=2))
         assert msg["text"] == "Yes"
 
@@ -307,4 +307,4 @@ async def test_ws_unnumbered_ask_delivers_question_without_counter(ws_bundle):
         await ws_bundle.app.ask("Merge it?")
         msgs = await _collect(ws, 4)
         q = next(m for m in msgs if m["type"] == "question")
-        assert q == {"type": "question", "text": "Merge it?"}
+        assert q == {"type": "question", "id": ws_bundle.app.session.question_id, "text": "Merge it?"}

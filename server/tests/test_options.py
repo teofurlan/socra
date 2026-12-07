@@ -93,3 +93,15 @@ def test_text_and_ordinal_that_disagree_are_ambiguous():
 
 def test_text_and_ordinal_that_agree_are_one_match():
     assert match_option("one", ["One", "Two"]) == "One"
+
+
+def test_exact_option_beats_shorter_option_contained_in_it():
+    assert match_option("yes but later", ["Yes", "Yes, but later"]) == "Yes, but later"
+    assert match_option("no not yet", ["No", "No, not yet"]) == "No, not yet"
+    assert match_option("yes", ["Yes", "Yes, but later"]) == "Yes"
+
+
+def test_short_options_do_not_fuzzy_match():
+    for spoken in ("now", "not", "nope"):
+        assert match_option(spoken, ["No", "Yes"]) is None
+    assert match_option("no", ["No", "Yes"]) == "No"

@@ -196,6 +196,7 @@ export const App: React.FC = () => {
                 onReanswer={reanswer}
                 sentChoice={state.sentChoice}
                 canAnswer={canAnswer}
+                answered={state.answered}
                 onChoose={sendChoice}
               />
             )}

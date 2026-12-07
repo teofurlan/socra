@@ -189,7 +189,7 @@ class ModelLoader:
 
 def question_message(session: ExamSession) -> dict:
     """The ``question`` page message for the session's current question."""
-    message: dict = {"type": "question"}
+    message: dict = {"type": "question", "id": session.question_id}
     if session.question_numbered:
         message["index"] = session.question_index
         message["total"] = session.question_total
@@ -200,6 +200,11 @@ def question_message(session: ExamSession) -> dict:
         message["options"] = list(session.question_options)
         if session.question_multiple:
             message["multiple"] = True
+    if session.has_answer_for(session.question_index):
+        # A reloaded page must not offer live buttons for a question already answered
+        message["answered"] = True
+        if session.pending_choice:
+            message["choice"] = list(session.pending_choice)
     return message
 
 
@@ -334,6 +339,11 @@ class ExamApp:
         nothing is shown or spoken.
         """
         clean_options, errors = parse_options(options, multiple)
+        if (index is None) != (total is None):
+            errors.append({
+                "field": "index" if index is None else "total",
+                "message": "index and total must be given together",
+            })
         if errors:
             return {"status": "invalid", "errors": errors}
         if not self.channel.is_connected:
@@ -530,10 +540,21 @@ class ExamApp:
         await self.channel.send({"type": "transcript", "text": text, "final": True})
         self._answer_event.set()
 
-    async def handle_answer_choice(self, choice: object) -> None:
-        """Store options picked on the page; anything that is not a valid pick is ignored."""
+    async def handle_answer_choice(self, choice: object, question_id: object = None) -> None:
+        """Store options picked on the page; anything that is not a valid pick is ignored.
+
+        The page echoes the id of the question it showed, so a click that was
+        meant for an earlier question never answers a later one.  A question
+        that already has an answer ignores clicks until a reanswer clears it.
+        """
         session = self.session
         if self._finished or self.walkthrough.active or not session.question_options:
+            return
+        if type(question_id) is not int or question_id != session.question_id:
+            logger.warning("answer_choice for a different question (id %r) ignored", question_id)
+            return
+        if session.has_answer_for(session.question_index):
+            logger.warning("answer_choice ignored: the question already has an answer")
             return
         if not isinstance(choice, list) or not choice or not all(isinstance(c, str) for c in choice):
             logger.warning("Malformed answer_choice (expected a list of option texts)")
@@ -547,6 +568,7 @@ class ExamApp:
             return
         ordered = [o for o in session.question_options if o in picked]
         text = ", ".join(ordered)
+        self._answer_generation += 1  # a click wins over a transcription still in flight
         session.store_answer(text, choice=ordered)
         await self.channel.send({"type": "transcript", "text": text, "final": True})
         self._answer_event.set()

@@ -14,6 +14,8 @@ class ExamSession:
 
     # Current question
     question_index: int = 0
+    # Increases on every set_question so a page can tell a stale click from a current one
+    question_id: int = 0
     question_total: int = 0
     question_text: str = ""
     question_code: str | None = None
@@ -52,6 +54,7 @@ class ExamSession:
         options: list[str] | None = None,
         multiple: bool = False,
     ) -> None:
+        self.question_id += 1
         self.question_index = index
         self.question_total = total
         self.question_text = text
