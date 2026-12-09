@@ -12,6 +12,7 @@ import type { Microphone } from '@/hooks/useAudioInputs'
 import { MIN_SILENCE_TIMEOUT_MS, MAX_SILENCE_TIMEOUT_MS } from '@/lib/storage'
 import { THEME_PREFS, type ThemePref } from '@/lib/theme'
 import type { TurnMode } from '@/types/exam'
+import { DEFAULT_SPEAKING_SPEED, SPEAKING_SPEEDS, type SpeakingSpeed } from '@/types/voice'
 
 export interface SettingsMenuProps {
   mode: TurnMode
@@ -35,6 +36,9 @@ export interface SettingsMenuProps {
   onThemeChange: (pref: ThemePref) => void
   /** Omit to hide the voice choice. */
   voicePicker?: ReactNode
+  /** Omit onSpeakingSpeedChange to hide the speaking speed choice. */
+  speakingSpeed?: SpeakingSpeed
+  onSpeakingSpeedChange?: (speed: SpeakingSpeed) => void
   /** Spoken turns wait in the composer for Enter. Omit onReviewDictationChange to hide the switch. */
   reviewDictation?: boolean
   onReviewDictationChange?: (review: boolean) => void
@@ -67,6 +71,8 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   themePref,
   onThemeChange,
   voicePicker,
+  speakingSpeed = DEFAULT_SPEAKING_SPEED,
+  onSpeakingSpeedChange,
   reviewDictation = false,
   onReviewDictationChange,
 }) => {
@@ -183,6 +189,26 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
           </Section>
 
           {voicePicker && <Section title="Voice" testId="voice-control">{voicePicker}</Section>}
+
+          {onSpeakingSpeedChange && (
+            <Section title="Speaking speed" testId="speaking-speed-control">
+              <div role="radiogroup" aria-label="Speaking speed" className="grid grid-cols-3 gap-1">
+                {SPEAKING_SPEEDS.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={speakingSpeed === s.id}
+                    data-testid={`speaking-speed-${s.id}`}
+                    onClick={() => onSpeakingSpeedChange(s.id)}
+                    className="key t-small min-h-8"
+                  >
+                    {s.name}
+                  </button>
+                ))}
+              </div>
+            </Section>
+          )}
 
           <Section title="Turns">
             <ModeToggle mode={mode} onChange={onModeChange} />

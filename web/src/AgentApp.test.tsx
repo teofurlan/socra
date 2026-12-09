@@ -756,4 +756,17 @@ describe('AgentApp', () => {
       expect(screen.queryByRole('group', { name: /switch to/i })).toBeNull()
     })
   })
+
+  it('changes speaking speed from settings, remembers it, and notifies the server', async () => {
+    const user = userEvent.setup()
+    const { ws } = openPage()
+    await user.click(screen.getByTestId('settings-button'))
+    expect(screen.getByTestId('speaking-speed-normal')).toHaveAttribute('aria-checked', 'true')
+
+    await user.click(screen.getByTestId('speaking-speed-relaxed'))
+
+    expect(screen.getByTestId('speaking-speed-relaxed')).toHaveAttribute('aria-checked', 'true')
+    expect(window.localStorage.getItem('socra_speaking_speed')).toBe('relaxed')
+    expect(ws.sent()).toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+  })
 })

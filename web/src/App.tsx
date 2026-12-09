@@ -41,7 +41,7 @@ const STATE_LABEL: Record<string, string> = {
 }
 
 export const App: React.FC = () => {
-  const { state, setMode, reanswer, sendText, sendChoice, sendAudio, controlWalkthrough, getOutputVolume, listeningEpoch, voices, setVoice } = useExamSocket()
+  const { state, setMode, reanswer, sendText, sendChoice, sendAudio, controlWalkthrough, getOutputVolume, listeningEpoch, voices, setVoice, speakingSpeed, setSpeakingSpeed } = useExamSocket()
 
   const [silenceTimeoutMs, setSilenceTimeoutMs] = useState<number>(getStoredSilenceTimeout)
   const [paletteId, setPaletteId] = useState<string>(getStoredOrbPalette)
@@ -110,6 +110,8 @@ export const App: React.FC = () => {
       themePref={themePref}
       onThemeChange={setThemePref}
       voicePicker={<VoicePicker voices={voices.voices} current={voices.current} onChange={setVoice} />}
+      speakingSpeed={speakingSpeed}
+      onSpeakingSpeedChange={setSpeakingSpeed}
     />
   )
 

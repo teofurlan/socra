@@ -7,7 +7,12 @@ import type {
   WalkthroughMessage,
   WalkthroughStepInfo,
 } from '@/types/exam'
-import type { VoiceMessage, VoicesMessage } from '@/types/voice'
+import type {
+  SpeakingSpeedMessage,
+  SpeakingSpeedStateMessage,
+  VoiceMessage,
+  VoicesMessage,
+} from '@/types/voice'
 
 /** A slash command or skill the open session accepts as text; name has no leading slash. */
 export interface AgentCommand {
@@ -115,6 +120,7 @@ export type AgentServerMessage =
   /** The real outcome of a prediction: one object's new state on the finished scene, animated like a step. */
   | { type: 'walkthrough_result'; object: string; state: ObjectState }
   | VoicesMessage
+  | SpeakingSpeedStateMessage
 
 // Page -> server messages on /ws/agent
 export type AgentClientMessage =
@@ -132,6 +138,7 @@ export type AgentClientMessage =
   | { type: 'playback_done'; seq?: number }
   | { type: 'walkthrough_control'; action: WalkthroughAction }
   | VoiceMessage
+  | SpeakingSpeedMessage
 
 export interface AgentState {
   connectionStatus: ConnectionStatus

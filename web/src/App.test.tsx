@@ -215,6 +215,20 @@ describe('App Integration', () => {
     expect(window.localStorage.getItem('socra_theme')).toBe('light')
   })
 
+  it('changes speaking speed from settings, remembers it, and notifies the server', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const ws = MockWebSocket.instances[0]
+    await user.click(screen.getByTestId('settings-button'))
+    expect(screen.getByTestId('speaking-speed-normal')).toHaveAttribute('aria-checked', 'true')
+
+    await user.click(screen.getByTestId('speaking-speed-slow'))
+
+    expect(screen.getByTestId('speaking-speed-slow')).toHaveAttribute('aria-checked', 'true')
+    expect(window.localStorage.getItem('socra_speaking_speed')).toBe('slow')
+    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'speaking_speed', speed: 'slow' }))
+  })
+
   it('sends a typed answer from the prompt line', async () => {
     const user = userEvent.setup()
     render(<App />)

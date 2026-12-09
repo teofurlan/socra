@@ -272,6 +272,8 @@ export const AgentApp: React.FC = () => {
       themePref={themePref}
       onThemeChange={setThemePref}
       voicePicker={<VoicePicker voices={socket.voices.voices} current={socket.voices.current} onChange={socket.setVoice} />}
+      speakingSpeed={socket.speakingSpeed}
+      onSpeakingSpeedChange={socket.setSpeakingSpeed}
       reviewDictation={reviewDictation}
       onReviewDictationChange={(review) => {
         setReviewDictation(review)

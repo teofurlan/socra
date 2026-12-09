@@ -1,5 +1,10 @@
 import type { TurnMode } from '@/types/exam'
 import type { AgentSelection } from '@/types/agent'
+import {
+  DEFAULT_SPEAKING_SPEED,
+  isSpeakingSpeed,
+  type SpeakingSpeed,
+} from '@/types/voice'
 import { sharePreference } from '@/lib/preferences'
 import { STORAGE_KEY_THEME } from '@/lib/theme'
 import {
@@ -212,6 +217,31 @@ export function setStoredReviewDictation(review: boolean): void {
   sharePreference(STORAGE_KEY_REVIEW_DICTATION, String(review))
 }
 
+export const STORAGE_KEY_SPEAKING_SPEED = 'socra_speaking_speed'
+
+export function getSavedSpeakingSpeed(): SpeakingSpeed | null {
+  try {
+    const item = window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)
+    if (isSpeakingSpeed(item)) return item
+  } catch (err) {
+    console.warn('Failed to read speaking speed from localStorage:', err)
+  }
+  return null
+}
+
+export function getStoredSpeakingSpeed(): SpeakingSpeed {
+  return getSavedSpeakingSpeed() ?? DEFAULT_SPEAKING_SPEED
+}
+
+export function setStoredSpeakingSpeed(speed: SpeakingSpeed): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, speed)
+  } catch (err) {
+    console.warn('Failed to write speaking speed to localStorage:', err)
+  }
+  sharePreference(STORAGE_KEY_SPEAKING_SPEED, speed)
+}
+
 /**
  * Preferences kept by the Socra server for every page origin (#27). The
  * microphone stays per origin: browsers give each origin its own device ids.
@@ -226,4 +256,5 @@ export const SHARED_PREFERENCE_KEYS: readonly string[] = [
   STORAGE_KEY_VOICE,
   STORAGE_KEY_THEME,
   STORAGE_KEY_REVIEW_DICTATION,
+  STORAGE_KEY_SPEAKING_SPEED,
 ]
