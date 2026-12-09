@@ -41,3 +41,29 @@ def get_voice(voice_id: object) -> Voice | None:
     if not isinstance(voice_id, str):
         return None
     return _VOICES_BY_ID.get(voice_id)
+
+
+@dataclass(frozen=True)
+class SpeakingSpeed:
+    id: str
+    label: str
+    multiplier: float  # applied to voice.length_scale (above 1 is slower)
+
+
+SPEAKING_SPEEDS: tuple[SpeakingSpeed, ...] = (
+    SpeakingSpeed(id="normal", label="Normal", multiplier=1.0),
+    SpeakingSpeed(id="relaxed", label="Relaxed", multiplier=1.15),
+    SpeakingSpeed(id="slow", label="Slow", multiplier=1.3),
+)
+
+DEFAULT_SPEAKING_SPEED_ID = "normal"
+SPEAKING_SPEED_PREFERENCE_KEY = "socra_speaking_speed"
+
+_SPEAKING_SPEEDS_BY_ID: dict[str, SpeakingSpeed] = {s.id: s for s in SPEAKING_SPEEDS}
+
+
+def get_speaking_speed(speed_id: object) -> SpeakingSpeed | None:
+    """Return the SpeakingSpeed matching speed_id, or None if unknown or not a string."""
+    if not isinstance(speed_id, str):
+        return None
+    return _SPEAKING_SPEEDS_BY_ID.get(speed_id)

@@ -63,6 +63,9 @@ class PreferencesFile:
             text = _retrying(lambda: self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
+        except UnicodeDecodeError as exc:
+            logger.warning("Ignoring corrupt preferences file %s: %s", self.path, exc)
+            return {}
         try:
             data = json.loads(text)
         except (ValueError, RecursionError) as exc:
