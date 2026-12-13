@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useExamSocket } from './useExamSocket'
-import { STORAGE_KEY_MODE, STORAGE_KEY_SPEAKING_SPEED, STORAGE_KEY_VOICE } from '@/lib/storage'
+import { STORAGE_KEY_MODE, STORAGE_KEY_SPEAKING_SPEED, STORAGE_KEY_SPEAKING_SPEED_PENDING, STORAGE_KEY_VOICE } from '@/lib/storage'
 
 class MockWebSocket {
   static instances: MockWebSocket[] = []
@@ -589,6 +589,27 @@ describe('useExamSocket', () => {
 
     act(() => ws.simulateMessage({ type: 'speaking_speed', speed: 'slow' }))
     expect(result.current.speakingSpeed).toBe('slow')
+  })
+
+  it('keeps an unconfirmed choice across a page reload and resends it', () => {
+    const first = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws1 = MockWebSocket.instances[0]
+    act(() => ws1.simulateOpen())
+    act(() => ws1.close())
+    act(() => first.result.current.setSpeakingSpeed('slow'))
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBe('slow')
+    first.unmount()
+
+    const second = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws2 = MockWebSocket.instances[MockWebSocket.instances.length - 1]
+    act(() => ws2.simulateOpen())
+    expect(ws2.sent()).toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+
+    act(() => ws2.simulateMessage({ type: 'speaking_speed', speed: 'relaxed' }))
+    expect(second.result.current.speakingSpeed).toBe('slow')
+    act(() => ws2.simulateMessage({ type: 'speaking_speed', speed: 'slow' }))
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBeNull()
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('slow')
   })
 
   it('preserves chosen speaking speed across reconnect when localStorage is blocked', () => {

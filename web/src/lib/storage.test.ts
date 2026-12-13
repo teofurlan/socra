@@ -25,6 +25,10 @@ import {
   getStoredReviewDictation,
   setStoredReviewDictation,
   STORAGE_KEY_SPEAKING_SPEED,
+  STORAGE_KEY_SPEAKING_SPEED_PENDING,
+  getPendingSpeakingSpeed,
+  setPendingSpeakingSpeed,
+  clearPendingSpeakingSpeed,
   getStoredSpeakingSpeed,
   setStoredSpeakingSpeed,
 } from './storage'
@@ -252,5 +256,37 @@ describe('storage (speaking speed)', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
     expect(() => setStoredSpeakingSpeed('slow')).not.toThrow()
     expect(getStoredSpeakingSpeed()).toBe('normal')
+  })
+
+  it('keeps a pending choice apart from the confirmed cache', () => {
+    expect(getPendingSpeakingSpeed()).toBeNull()
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, 'relaxed')
+    expect(getPendingSpeakingSpeed()).toBeNull()
+
+    setPendingSpeakingSpeed('slow')
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBe('slow')
+    expect(getPendingSpeakingSpeed()).toBe('slow')
+    expect(getStoredSpeakingSpeed()).toBe('relaxed')
+
+    clearPendingSpeakingSpeed()
+    expect(getPendingSpeakingSpeed()).toBeNull()
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBeNull()
+  })
+
+  it('never shares the pending choice with the server and ignores unknown or blocked values', () => {
+    vi.mocked(sharePreference).mockClear()
+    setPendingSpeakingSpeed('slow')
+    expect(sharePreference).not.toHaveBeenCalled()
+    expect(SHARED_PREFERENCE_KEYS).not.toContain(STORAGE_KEY_SPEAKING_SPEED_PENDING)
+
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED_PENDING, 'turbo')
+    expect(getPendingSpeakingSpeed()).toBeNull()
+
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('blocked') })
+    expect(() => setPendingSpeakingSpeed('slow')).not.toThrow()
+    expect(() => clearPendingSpeakingSpeed()).not.toThrow()
+    expect(getPendingSpeakingSpeed()).toBeNull()
   })
 })

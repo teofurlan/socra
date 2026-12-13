@@ -15,7 +15,10 @@ import {
 } from '@/types/voice'
 import { examReducer, initialExamState } from '@/state/examReducer'
 import {
+  getPendingSpeakingSpeed,
   getStoredSpeakingSpeed,
+  setPendingSpeakingSpeed,
+  clearPendingSpeakingSpeed,
   getStoredTurnMode,
   getStoredVoice,
   setStoredSpeakingSpeed,
@@ -88,8 +91,10 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
   const [listeningEpoch, setListeningEpoch] = useState(0)
   const [voices, setVoices] = useState<VoiceCatalog>(EMPTY_VOICE_CATALOG)
   const [speakingSpeed, setSpeakingSpeedState] = useState<SpeakingSpeed>(getStoredSpeakingSpeed)
-  // A choice the server has not confirmed yet; survives reconnects and blocked localStorage.
-  const pendingSpeedRef = useRef<SpeakingSpeed | null>(null)
+  // A choice the server has not confirmed yet; survives reconnects, reloads (via its own localStorage key) and blocked localStorage.
+  // Read once on mount: useRef would evaluate its argument on every render.
+  const [initialPendingSpeed] = useState(getPendingSpeakingSpeed)
+  const pendingSpeedRef = useRef<SpeakingSpeed | null>(initialPendingSpeed)
   const socketRef = useRef<WebSocket | null>(null)
   const mockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isMockActiveRef = useRef<boolean>(false)
@@ -203,6 +208,7 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
   const setSpeakingSpeed = useCallback(
     (speed: SpeakingSpeed) => {
       pendingSpeedRef.current = speed
+      setPendingSpeakingSpeed(speed)
       setStoredSpeakingSpeed(speed)
       setSpeakingSpeedState(speed)
       send({ type: 'speaking_speed', speed })
@@ -407,6 +413,7 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
                 // A reply that differs from a pending choice answers an earlier query.
                 if (pending === null || pending === data.speed) {
                   pendingSpeedRef.current = null
+                  clearPendingSpeakingSpeed()
                   setSpeakingSpeedState(data.speed)
                   setStoredSpeakingSpeed(data.speed)
                 }

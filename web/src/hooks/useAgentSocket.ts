@@ -11,7 +11,10 @@ import {
 } from '@/types/voice'
 import { agentReducer, initialAgentState } from '@/state/agentReducer'
 import {
+  getPendingSpeakingSpeed,
   getStoredSpeakingSpeed,
+  setPendingSpeakingSpeed,
+  clearPendingSpeakingSpeed,
   getStoredVoice,
   setStoredSpeakingSpeed,
   setStoredVoice,
@@ -37,8 +40,10 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
   const [listeningEpoch, setListeningEpoch] = useState(0)
   const [voices, setVoices] = useState<VoiceCatalog>(EMPTY_VOICE_CATALOG)
   const [speakingSpeed, setSpeakingSpeedState] = useState<SpeakingSpeed>(getStoredSpeakingSpeed)
-  // A choice the server has not confirmed yet; survives reconnects and blocked localStorage.
-  const pendingSpeedRef = useRef<SpeakingSpeed | null>(null)
+  // A choice the server has not confirmed yet; survives reconnects, reloads (via its own localStorage key) and blocked localStorage.
+  // Read once on mount: useRef would evaluate its argument on every render.
+  const [initialPendingSpeed] = useState(getPendingSpeakingSpeed)
+  const pendingSpeedRef = useRef<SpeakingSpeed | null>(initialPendingSpeed)
   // The slash commands and skills of the open session, as the server lists them.
   const [commands, setCommands] = useState<AgentCommand[]>([])
   // The latest dictated text sent back for review; the id changes on every draft.
@@ -126,6 +131,7 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
   const setSpeakingSpeed = useCallback(
     (speed: SpeakingSpeed) => {
       pendingSpeedRef.current = speed
+      setPendingSpeakingSpeed(speed)
       setStoredSpeakingSpeed(speed)
       setSpeakingSpeedState(speed)
       send({ type: 'speaking_speed', speed })
@@ -178,6 +184,7 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
           // A reply that differs from a pending choice answers an earlier query.
           if (pending === null || pending === message.speed) {
             pendingSpeedRef.current = null
+            clearPendingSpeakingSpeed()
             setSpeakingSpeedState(message.speed)
             setStoredSpeakingSpeed(message.speed)
           }

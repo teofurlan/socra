@@ -247,6 +247,38 @@ export function setStoredSpeakingSpeed(speed: SpeakingSpeed): void {
 }
 
 /**
+ * A choice the server has not confirmed yet. It lives apart from the confirmed
+ * cache so a reload can resend it, while a merely cached value is never resent.
+ */
+export const STORAGE_KEY_SPEAKING_SPEED_PENDING = 'socra_speaking_speed_pending'
+
+export function getPendingSpeakingSpeed(): SpeakingSpeed | null {
+  try {
+    const item = window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)
+    if (isSpeakingSpeed(item)) return item
+  } catch (err) {
+    console.warn('Failed to read pending speaking speed from localStorage:', err)
+  }
+  return null
+}
+
+export function setPendingSpeakingSpeed(speed: SpeakingSpeed): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED_PENDING, speed)
+  } catch (err) {
+    console.warn('Failed to write pending speaking speed to localStorage:', err)
+  }
+}
+
+export function clearPendingSpeakingSpeed(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)
+  } catch (err) {
+    console.warn('Failed to clear pending speaking speed from localStorage:', err)
+  }
+}
+
+/**
  * Preferences kept by the Socra server for every page origin (#27). The
  * microphone stays per origin: browsers give each origin its own device ids.
  * The speaking speed is not listed: it travels only over the WebSocket.

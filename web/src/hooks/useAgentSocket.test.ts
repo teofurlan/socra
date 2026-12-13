@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useAgentSocket } from './useAgentSocket'
 import { FakeAudioContext, FakeWebSocket } from '@/test/fakeSocket'
-import { STORAGE_KEY_SPEAKING_SPEED, STORAGE_KEY_VOICE } from '@/lib/storage'
+import { STORAGE_KEY_SPEAKING_SPEED, STORAGE_KEY_SPEAKING_SPEED_PENDING, STORAGE_KEY_VOICE } from '@/lib/storage'
 
 describe('useAgentSocket', () => {
   const originalWebSocket = globalThis.WebSocket
@@ -497,6 +497,23 @@ describe('useAgentSocket', () => {
     act(() => reconnected.open())
 
     expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+  })
+
+  it('keeps an unconfirmed choice across a page reload and resends it', () => {
+    const first = connected()
+    act(() => first.ws.drop())
+    act(() => first.result.current.setSpeakingSpeed('slow'))
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBe('slow')
+    first.unmount()
+
+    const second = connected()
+    expect(second.ws.sent()).toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+
+    act(() => second.ws.receive({ type: 'speaking_speed', speed: 'relaxed' }))
+    expect(second.result.current.speakingSpeed).toBe('slow')
+    act(() => second.ws.receive({ type: 'speaking_speed', speed: 'slow' }))
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBeNull()
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('slow')
   })
 
   it('a confirming reply clears the pending choice so the next reconnect only queries', () => {
