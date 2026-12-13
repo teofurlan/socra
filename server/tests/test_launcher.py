@@ -167,10 +167,43 @@ class _User32:
         return 1
 
 
-def test_without_a_console_children_share_one_hidden_console():
+class _ModernKernel32(_Kernel32):
+    """Windows 11 24H2 and later: AllocConsoleWithOptions exists."""
+
+    def __init__(self, window: int, hresult: int = 0) -> None:
+        super().__init__(window)
+        self.hresult = hresult
+
+    def AllocConsoleWithOptions(self, options, result) -> int:
+        self.calls.append(("AllocConsoleWithOptions", options._obj.mode))
+        return self.hresult
+
+
+def test_without_a_console_children_share_one_windowless_console():
     # Pi and the Claude CLI are console programs: started from pythonw, each would open
-    # its own terminal window, and closing that window would kill it.
-    kernel32 = _Kernel32(window=0)
+    # its own terminal window, and closing that window would kill it. When Windows
+    # Terminal is the default terminal, AllocConsole opens a Terminal window that
+    # ShowWindow cannot hide, so ask for a console without any window instead.
+    kernel32 = _ModernKernel32(window=0)
+
+    main_mod._hide_console_for_children(kernel32, _User32(kernel32), platform="win32")
+
+    assert kernel32.calls == [("GetConsoleWindow",), ("AllocConsoleWithOptions", 2)]
+
+
+def test_a_failed_windowless_console_falls_back_to_a_hidden_one():
+    kernel32 = _ModernKernel32(window=0, hresult=-2147024809)  # E_INVALIDARG
+
+    main_mod._hide_console_for_children(kernel32, _User32(kernel32), platform="win32")
+
+    assert kernel32.calls == [
+        ("GetConsoleWindow",), ("AllocConsoleWithOptions", 2),
+        ("AllocConsole",), ("GetConsoleWindow",), ("ShowWindow", 4242, 0),
+    ]
+
+
+def test_before_windows_11_24h2_children_share_one_hidden_console():
+    kernel32 = _Kernel32(window=0)  # no AllocConsoleWithOptions
 
     main_mod._hide_console_for_children(kernel32, _User32(kernel32), platform="win32")
 
@@ -178,7 +211,7 @@ def test_without_a_console_children_share_one_hidden_console():
 
 
 def test_a_visible_console_is_left_alone():
-    kernel32 = _Kernel32(window=77)  # started from a terminal: keep it as it is
+    kernel32 = _ModernKernel32(window=77)  # started from a terminal: keep it as it is
 
     main_mod._hide_console_for_children(kernel32, _User32(kernel32), platform="win32")
 
