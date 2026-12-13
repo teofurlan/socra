@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+language: es-AR
+inheritance: true
+
+reviews:
+  profile: chill
+  path_filters:
+    - "!.impeccable/**"
+  path_instructions:
+    - path: "server/src/socra_server/domain/**"
+      instructions: |
+        Domain layer: imports only the Python standard library and
+        `socra_server.domain`. Flag any new third-party import and any new I/O
+        (files, network, environment variables, clock). The existing exceptions
+        are `glossary.py`, which reads the glossary file, and `speech.py`, which
+        reads the language environment variable.
+    - path: "server/src/socra_server/**"
+      instructions: |
+        Ports and adapters. `ports.py` declares the protocols, adapters implement
+        them using `domain` and `ports`, and the entrypoints (HTTP, WebSocket,
+        MCP) and top-level modules (`app.py`, `agent_app.py`, `__main__.py`,
+        `setup.py`) pick concrete adapters. Flag `domain` or `ports` importing
+        adapters, entrypoints or top-level modules.
+        Review resilience: errors, client disconnects, and the ordering of
+        messages between the server and the page.
+    - path: "server/tests/**"
+      instructions: |
+        Prefer behavior-focused tests over implementation details. Flag tests
+        that depend on network access, wall-clock time or test ordering. The
+        server CI job runs on Windows, so flag POSIX-only assumptions.
+    - path: "web/src/**"
+      instructions: |
+        React and TypeScript page that talks to the server over a WebSocket.
+        Check that server messages are handled when they arrive late, out of
+        order, or after a disconnect. Tests sit next to the code as
+        `*.test.ts(x)` and run with Vitest; flag tests that rely on real timers
+        or test ordering.
+
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - "**/AGENTS.md"
