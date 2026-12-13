@@ -132,8 +132,9 @@ async def test_open_page_without_a_build_answers_at_once_and_opens_no_window(tmp
 
 
 @pytest.mark.asyncio
-async def test_open_page_waits_for_connection(monkeypatch):
-    app = ExamApp(PageChannel(), FakeLoader(), launcher=lambda url: None)
+async def test_open_page_waits_for_connection(tmp_path, monkeypatch):
+    (tmp_path / "index.html").write_text("exam")
+    app = ExamApp(PageChannel(), FakeLoader(), web_dist=tmp_path, launcher=lambda url: None)
     monkeypatch.setattr("socra_server.app.OPEN_PAGE_TIMEOUT_S", 0.2)
 
     async def connect():
