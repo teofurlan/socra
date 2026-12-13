@@ -332,3 +332,47 @@ async def test_ws_speaking_speed_reaches_real_piper_tts(tmp_path, monkeypatch):
             tts.synthesize("third")
 
     assert voice.scales == [1.3, 1.15, 1.15]
+
+
+@pytest.mark.asyncio
+async def test_ws_speaking_speed_query_reflects_a_change_stored_by_another_process(tmp_path, monkeypatch):
+    from socra_server.adapters.piper_tts import PiperTTS
+    from socra_server.adapters.preferences_file import PreferencesFile
+
+    glossary = tmp_path / "terms.json"
+    glossary.write_text('{"version": 1, "terms": {}}', encoding="utf-8")
+    path = tmp_path / "prefs.json"
+    prefs = PreferencesFile(path)
+    prefs.update({SPEAKING_SPEED_PREFERENCE_KEY: "relaxed"})
+    tts = PiperTTS(voice_loader=lambda _spec: object(), glossary_path=glossary, preferences=prefs)
+    assert tts.speaking_speed == "relaxed"
+
+    loader = FakeLoader()
+    loader.tts = tts
+    app = ExamApp(channel=PageChannel(), loader=loader)
+    ws_mod.wire_app(app)
+
+    async with serve(ws_mod._handle, "127.0.0.1", 0, process_request=ws_mod._check_path) as server:
+        host, port = server.sockets[0].getsockname()[:2]
+        async with connect(f"ws://{host}:{port}/ws") as ws:
+            await ws.recv()  # initial state
+            # Another process stores a new speed; no synthesis has happened since.
+            PreferencesFile(path).update({SPEAKING_SPEED_PREFERENCE_KEY: "slow"})
+            await ws.send(json.dumps({"type": "speaking_speed"}))
+            assert json.loads(await ws.recv()) == {"type": "speaking_speed", "speed": "slow"}
+
+
+@pytest.mark.asyncio
+async def test_agent_ws_speaking_speed_query_refreshes_before_replying(agent_ws_bundle):
+    url, loader = agent_ws_bundle
+    refreshed: list[bool] = []
+
+    def refresh() -> None:
+        refreshed.append(True)
+        loader.tts.set_speaking_speed("slow")  # what a changed shared file would do
+
+    loader.tts.refresh_speaking_speed = refresh
+    async with connect(url) as ws:
+        await ws.send(json.dumps({"type": "speaking_speed"}))
+        assert json.loads(await ws.recv()) == {"type": "speaking_speed", "speed": "slow"}
+    assert refreshed == [True]

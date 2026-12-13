@@ -19,6 +19,38 @@ def test_store_reads_empty_when_missing_or_corrupt(tmp_path):
     assert store.read() == {}
 
 
+def test_two_stores_on_one_path_do_not_lose_each_others_update(tmp_path):
+    import threading
+
+    path = tmp_path / "prefs.json"
+    first = PreferencesFile(path)
+    second = PreferencesFile(path)
+    reading = threading.Event()
+    resume = threading.Event()
+    real_read = first.read
+
+    def paused_read():
+        prefs = real_read()
+        reading.set()
+        assert resume.wait(timeout=5)
+        return prefs
+
+    first.read = paused_read  # type: ignore[method-assign]
+    t1 = threading.Thread(target=lambda: first.update({"a": "1"}))
+    t2 = threading.Thread(target=lambda: second.update({"b": "2"}))
+    t1.start()
+    try:
+        assert reading.wait(timeout=2)
+        t2.start()
+        t2.join(timeout=0.5)  # with one shared lock, this waits for the first update
+    finally:
+        resume.set()
+        t1.join(timeout=5)
+        if t2.is_alive() or t2.ident is not None:
+            t2.join(timeout=5)
+    assert PreferencesFile(path).read() == {"a": "1", "b": "2"}
+
+
 def test_store_merges_updates_and_null_deletes(tmp_path):
     path = tmp_path / "nested" / "prefs.json"
     store = PreferencesFile(path)

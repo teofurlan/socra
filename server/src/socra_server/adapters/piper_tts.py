@@ -144,6 +144,14 @@ class PiperTTS:
         self._speaking_speed_id = speed.id
         return True
 
+    def refresh_speaking_speed(self) -> None:
+        """Re-read the speaking speed from the shared preferences file.
+
+        Blocks on file I/O, so call it off the event loop. A failed read keeps the
+        speed held in memory.
+        """
+        self._sync_speaking_speed_from_preferences()
+
     def save_speaking_speed(self, speed_id: object) -> bool:
         """Set the speaking speed and store it in the shared preferences file.
 

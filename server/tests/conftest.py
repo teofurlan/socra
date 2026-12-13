@@ -89,6 +89,9 @@ class FakeTTS:
     def save_speaking_speed(self, speed_id: object) -> bool:
         return self.set_speaking_speed(speed_id)
 
+    def refresh_speaking_speed(self) -> None:
+        """Nothing is stored anywhere, so there is nothing to re-read."""
+
     def synthesize(self, text: str) -> bytes:
         return make_wav_bytes()
 

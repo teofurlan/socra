@@ -222,9 +222,12 @@ async def _handle_agent(ws: ServerConnection) -> None:
                 elif msg_type == "speaking_speed":
                     if "speed" in msg:
                         speed_id = msg["speed"]
-                        # Stored by the server too, off the loop: the page's own write can lag or fail.
+                        # The server is the speed's only writer; store it off the loop.
                         if not await asyncio.to_thread(agent.loader.tts.save_speaking_speed, speed_id):
                             logger.warning("Unknown speaking speed (ignored): %r", speed_id)
+                    else:
+                        # Another process may have stored a new speed since the last synthesis.
+                        await asyncio.to_thread(agent.loader.tts.refresh_speaking_speed)
                     await ws.send(json.dumps({"type": "speaking_speed", "speed": agent.loader.tts.speaking_speed}))
                 else:
                     logger.warning("Unknown agent message type (ignored): %r", msg_type)
@@ -325,9 +328,12 @@ async def _handle(ws: ServerConnection) -> None:
                 elif msg_type == "speaking_speed":
                     if "speed" in msg:
                         speed_id = msg["speed"]
-                        # Stored by the server too, off the loop: the page's own write can lag or fail.
+                        # The server is the speed's only writer; store it off the loop.
                         if not await asyncio.to_thread(app.loader.tts.save_speaking_speed, speed_id):
                             logger.warning("Unknown speaking speed (ignored): %r", speed_id)
+                    else:
+                        # Another process may have stored a new speed since the last synthesis.
+                        await asyncio.to_thread(app.loader.tts.refresh_speaking_speed)
                     await ws.send(json.dumps({"type": "speaking_speed", "speed": app.loader.tts.speaking_speed}))
                 else:
                     logger.warning("Unknown message type (ignored): %r", msg_type)

@@ -350,7 +350,7 @@ def test_unreadable_preferences_file_does_not_break_synthesis(glossary_file, tmp
     assert voice.calls[0][1] == 1.3
 
 
-def test_set_speaking_speed_does_not_block_while_voice_loads(glossary_file, tmp_path):
+def test_set_speaking_speed_does_not_block_while_voice_loads(glossary_file, tmp_path, monkeypatch):
     """Regression: the WS handler's speed change must not wait for the model download/load."""
     import threading
 
@@ -366,6 +366,9 @@ def test_set_speaking_speed_does_not_block_while_voice_loads(glossary_file, tmp_
         return voice
 
     prefs = PreferencesFile(tmp_path / "prefs.json")
+    stored: list[dict] = []
+    # Persistence is tested on its own; no disk I/O may sit inside the timed window.
+    monkeypatch.setattr(prefs, "update", lambda changes: stored.append(dict(changes)) or dict(changes))
     tts = PiperTTS(voice_loader=slow_loader, glossary_path=glossary_file, preferences=prefs)
     loader_thread = threading.Thread(target=tts.load)
     loader_thread.start()
@@ -381,8 +384,10 @@ def test_set_speaking_speed_does_not_block_while_voice_loads(glossary_file, tmp_
 
         caller = threading.Thread(target=update_speed)
         caller.start()
-        assert done.wait(timeout=0.5), "set_speaking_speed blocked while model was loading"
+        # The timeout is only a hang guard: a blocked caller waits for the loader's 5 s release.
+        assert done.wait(timeout=2), "save_speaking_speed waited for the voice loader"
         caller.join(timeout=1)
+        assert stored == [{"socra_speaking_speed": "slow"}]
     finally:
         release.set()
         loader_thread.join(timeout=2)

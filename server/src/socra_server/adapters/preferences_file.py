@@ -44,16 +44,29 @@ def default_preferences_path() -> Path:
     return Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".cache") / "Socra" / "preferences.json"
 
 
+_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def _lock_for(path: Path) -> threading.Lock:
+    """The one lock every PreferencesFile of this process uses for ``path``."""
+    key = os.path.normcase(os.path.abspath(path))
+    with _locks_guard:
+        return _locks.setdefault(key, threading.Lock())
+
+
 class PreferencesFile:
     """Read and merge string preferences kept in one JSON file.
 
-    Writes replace the file atomically. Two processes writing at the same
-    moment can lose one change (last write wins), which is fine for UI choices.
+    Writes replace the file atomically. Instances of one process that point at the
+    same path share a lock, so their read-modify-write cycles never overlap. Two
+    processes writing at the same moment can still lose one change (last write
+    wins), which is fine for UI choices.
     """
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = default_preferences_path() if path is None else path
-        self._lock = threading.Lock()
+        self._lock = _lock_for(self.path)
 
     def read(self) -> dict[str, str]:
         """The stored preferences. A missing or corrupt file reads as empty; a file
