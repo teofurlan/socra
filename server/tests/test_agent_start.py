@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import sys
 import types
 
@@ -9,7 +11,12 @@ import pytest
 
 from socra_server import __main__ as main_mod
 from socra_server.adapters import folder_dialog
+from socra_server.adapters.preferences_file import PreferencesFile
+from socra_server.entrypoints import http_server
 from socra_server.entrypoints.http_server import AGENT_PAGE_URL, PAGE_URL
+from tests.conftest import free_ports
+
+_serve_page = http_server.serve_page  # the fixtures below replace the module attribute
 
 
 async def test_server_running_detects_a_listening_port():
@@ -24,21 +31,151 @@ async def test_server_running_detects_a_listening_port():
     assert not await main_mod.server_running("127.0.0.1", port)
 
 
-async def test_standalone_only_opens_the_agent_page_when_socra_already_runs(monkeypatch):
+class _Channel:
+    def __init__(self, connected: bool) -> None:
+        self.is_connected = connected
+
+
+class _FakeAgent:
+    def __init__(self, connected: bool = False) -> None:
+        self.channel = _Channel(connected)
+
+    async def shutdown(self) -> None:
+        pass
+
+
+class _FakeLoader:
+    def start(self) -> None:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _reset_status_probe():
+    yield
+    main_mod.http_server.wire_agent_page(lambda: False)
+
+
+@pytest.fixture
+def page_port(monkeypatch, tmp_path):
+    """Point the standalone start at an isolated HTTP port and an empty build."""
+    (tmp_path / "index.html").write_text("<html></html>")
+    (port,) = free_ports(1)
+    monkeypatch.setattr(http_server, "HTTP_PORT", port)
+    monkeypatch.setattr(
+        http_server, "serve_page", lambda: _serve_page(dist=tmp_path, port=port, preferences=PreferencesFile(tmp_path / "p.json"))
+    )
+    return port
+
+
+@pytest.fixture
+def standalone_started(monkeypatch):
+    """Replace the apps and the WebSocket server; record how many servers started."""
+    started: list[str] = []
+
+    def build(loop):
+        started.append("apps")
+        return None, _FakeAgent(), _FakeLoader()
+
+    async def ws_forever():
+        await asyncio.Future()
+
+    monkeypatch.setattr(main_mod, "_build_apps", build)
+    monkeypatch.setattr(main_mod.ws_server, "serve_forever", ws_forever)
+    return started
+
+
+@contextlib.asynccontextmanager
+async def _running_socra(port: int, tmp_path, *, agent_page: bool):
+    """A real page server standing in for another Socra, with or without an open agent page."""
+    (tmp_path / "index.html").write_text("<html></html>")
+    http_server.wire_agent_page(lambda: agent_page)
+    async with _serve_page(dist=tmp_path, port=port, preferences=PreferencesFile(tmp_path / "p.json")):
+        yield
+
+
+async def test_standalone_opens_no_window_when_socra_runs_with_an_agent_page(page_port, standalone_started, tmp_path):
     opened: list[str] = []
 
-    async def running(host, port):
-        return True
+    async with _running_socra(page_port, tmp_path, agent_page=True):
+        await main_mod._standalone(launch=opened.append)
 
-    def fail_build(loop):
-        raise AssertionError("must not start a second server")
+    assert opened == []
+    assert standalone_started == []
 
-    monkeypatch.setattr(main_mod, "server_running", running)
-    monkeypatch.setattr(main_mod, "_build_apps", fail_build)
 
-    await main_mod._standalone(launch=opened.append)
+async def test_standalone_opens_one_window_when_socra_runs_without_an_agent_page(page_port, standalone_started, tmp_path):
+    opened: list[str] = []
+
+    async with _running_socra(page_port, tmp_path, agent_page=False):
+        await main_mod._standalone(launch=opened.append)
 
     assert opened == [AGENT_PAGE_URL]
+    assert standalone_started == []
+
+
+@pytest.mark.parametrize("reply", [b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi", b"not http at all", b""])
+async def test_standalone_leaves_a_foreign_listener_alone(page_port, standalone_started, reply, caplog):
+    opened: list[str] = []
+
+    async def foreign(reader, writer):
+        await reader.read(1024)
+        writer.write(reply)
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(foreign, "127.0.0.1", page_port)
+    try:
+        with caplog.at_level(logging.WARNING):
+            await main_mod._standalone(launch=opened.append)
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert opened == []
+    assert standalone_started == []
+    assert "not Socra" in caplog.text
+
+
+async def test_standalone_starts_normally_when_the_previous_instance_crashed(page_port, standalone_started):
+    opened: list[str] = []
+
+    await main_mod._standalone(launch=opened.append, idle_s=0.05, poll_s=0.01)
+
+    assert opened == [AGENT_PAGE_URL]
+    assert standalone_started == ["apps"]
+
+
+async def test_two_simultaneous_starts_leave_one_server_and_one_window(page_port, standalone_started):
+    opened: list[str] = []
+
+    await asyncio.wait_for(
+        asyncio.gather(
+            main_mod._standalone(launch=opened.append, idle_s=0.5, poll_s=0.05),
+            main_mod._standalone(launch=opened.append, idle_s=0.5, poll_s=0.05),
+        ),
+        timeout=10,
+    )
+
+    assert standalone_started == ["apps"]
+    assert opened == [AGENT_PAGE_URL]
+
+
+async def test_a_second_start_after_the_window_never_connected_opens_another(page_port, standalone_started, tmp_path, monkeypatch):
+    # The grace period for a window that is still opening is bounded: a page that never
+    # connects must not make the shortcut do nothing forever.
+    monkeypatch.setattr(main_mod, "WINDOW_OPENING_GRACE_S", 0.0)
+    opened: list[str] = []
+
+    async def first():
+        await main_mod._standalone(launch=opened.append, idle_s=0.4, poll_s=0.05)
+
+    task = asyncio.create_task(first())
+    await asyncio.sleep(0.15)
+    await main_mod._standalone(launch=opened.append, idle_s=0.4, poll_s=0.05)
+    await task
+
+    assert opened == [AGENT_PAGE_URL, AGENT_PAGE_URL]
+    assert standalone_started == ["apps"]
 
 
 def test_agent_page_url_selects_agent_mode():
@@ -87,3 +224,16 @@ def test_folder_dialog_cancel_returns_none(monkeypatch, chosen):
 
     assert folder_dialog.pick_folder() is None
     assert calls["destroyed"]
+
+
+def test_an_mcp_hosted_socra_reports_its_agent_page_at_status(monkeypatch):
+    # An exam MCP server also serves the agent page; without this the shortcut would see
+    # "no agent page" there and open a second window every time it is pressed.
+    monkeypatch.setattr(http_server, "_agent_page_connected", lambda: False)
+    agent = _FakeAgent(connected=False)
+
+    main_mod._report_agent_page(agent)
+    assert http_server._status("GET")[1] == b'{"app": "socra", "agent_page": false}'
+
+    agent.channel.is_connected = True
+    assert http_server._status("GET")[1] == b'{"app": "socra", "agent_page": true}'

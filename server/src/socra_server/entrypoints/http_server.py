@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 import json
 import logging
@@ -30,10 +31,34 @@ AGENT_PAGE_URL = f"{PAGE_URL}?mode=agent"
 WEB_DIST = Path(__file__).resolve().parents[4] / "web" / "dist"
 
 PREFERENCES_PATH = "/api/preferences"
+STATUS_PATH = "/api/status"
 MAX_PREFERENCES_BODY = 16384
 MAX_PREFERENCE_VALUE = 1024
 _PREFERENCE_KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _PREFERENCES_UNAVAILABLE = ("503 Service Unavailable", b'{"error":"preferences unavailable"}')
+
+
+_agent_page_connected: Callable[[], bool] = lambda: False
+
+
+def wire_agent_page(connected: Callable[[], bool]) -> None:
+    """Tell the status endpoint how to learn whether an agent page is open; until a
+    process wires this (an exam MCP server never does) the answer is no."""
+    global _agent_page_connected
+    _agent_page_connected = connected
+
+
+def _status(method: str) -> tuple[str, bytes]:
+    """Identify this server as Socra so a second start can tell it from a stranger on the
+    port, and say whether an agent page is open so it knows if a window is still needed."""
+    if method not in ("GET", "HEAD"):
+        return "405 Method Not Allowed", b'{"error":"method not allowed"}'
+    try:
+        agent_page = bool(_agent_page_connected())
+    except Exception:
+        logger.warning("Could not read the agent page state", exc_info=True)
+        agent_page = False
+    return "200 OK", json.dumps({"app": "socra", "agent_page": agent_page}).encode()
 
 
 def _parse_preferences(body: bytes) -> dict[str, str | None]:
@@ -131,6 +156,10 @@ async def _respond(
                 if path == PREFERENCES_PATH:
                     own_port = writer.get_extra_info("sockname")[1]
                     status, body = await _preferences(method, headers, reader, own_port, preferences)
+                    content_type = "application/json"
+                    extra_headers = "Cache-Control: no-store\r\n"
+                elif path == STATUS_PATH:
+                    status, body = _status(method)
                     content_type = "application/json"
                     extra_headers = "Cache-Control: no-store\r\n"
                 else:
