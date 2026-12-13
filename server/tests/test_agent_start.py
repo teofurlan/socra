@@ -49,12 +49,6 @@ class _FakeLoader:
         pass
 
 
-@pytest.fixture(autouse=True)
-def _reset_status_probe():
-    yield
-    main_mod.http_server.wire_agent_page(lambda: False)
-
-
 @pytest.fixture
 def page_port(monkeypatch, tmp_path):
     """Point the standalone start at an isolated HTTP port and an empty build."""
@@ -113,7 +107,16 @@ async def test_standalone_opens_one_window_when_socra_runs_without_an_agent_page
     assert standalone_started == []
 
 
-@pytest.mark.parametrize("reply", [b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi", b"not http at all", b""])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi",
+        b"HTTP/1.1 200 OK\r\n\r\n" + b'{"app": "other", "agent_page": true}',
+        b"HTTP/1.1 200 OK\r\n\r\n" + b"[" * 4000,  # json.loads raises RecursionError, not ValueError
+        b"not http at all",
+        b"",
+    ],
+)
 async def test_standalone_leaves_a_foreign_listener_alone(page_port, standalone_started, reply, caplog):
     opened: list[str] = []
 
@@ -136,7 +139,30 @@ async def test_standalone_leaves_a_foreign_listener_alone(page_port, standalone_
     assert "not Socra" in caplog.text
 
 
-async def test_standalone_starts_normally_when_the_previous_instance_crashed(page_port, standalone_started):
+async def test_standalone_leaves_a_silent_listener_alone(page_port, standalone_started, monkeypatch, caplog):
+    monkeypatch.setattr(main_mod, "SERVER_PROBE_TIMEOUT_S", 0.05)
+    release = asyncio.Event()
+
+    async def silent(reader, writer):
+        await release.wait()  # accepts the connection and never answers
+        writer.close()
+
+    opened: list[str] = []
+    server = await asyncio.start_server(silent, "127.0.0.1", page_port)
+    try:
+        with caplog.at_level(logging.WARNING):
+            await main_mod._standalone(launch=opened.append)
+    finally:
+        release.set()
+        server.close()
+        await server.wait_closed()
+
+    assert opened == []
+    assert standalone_started == []
+    assert "not Socra" in caplog.text
+
+
+async def test_standalone_starts_normally_when_the_port_is_free_after_a_crash(page_port, standalone_started):
     opened: list[str] = []
 
     await main_mod._standalone(launch=opened.append, idle_s=0.05, poll_s=0.01)
@@ -176,6 +202,27 @@ async def test_a_second_start_after_the_window_never_connected_opens_another(pag
 
     assert opened == [AGENT_PAGE_URL, AGENT_PAGE_URL]
     assert standalone_started == ["apps"]
+
+
+def test_the_opening_grace_ends_once_a_page_has_connected_and_dropped():
+    # The grace is for a window that has not connected yet. After a page connected and was
+    # closed, Socra exits at the idle limit (15 s, shorter than the grace): a shortcut pressed
+    # meanwhile must open a window, not trust a page that is gone.
+    state = main_mod._AgentPageState()
+    state.agent = _FakeAgent(connected=True)
+    assert state.page_open()
+
+    state.agent.channel.is_connected = False
+
+    assert not state.page_open()
+
+
+async def test_the_idle_watch_lets_the_start_observe_the_page_each_tick():
+    ticks: list[bool] = []
+
+    await main_mod._idle_watch(_Channel(connected=False), 0.03, 0.01, on_poll=lambda: ticks.append(True))
+
+    assert ticks, "on_poll was never called"
 
 
 def test_agent_page_url_selects_agent_mode():

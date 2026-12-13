@@ -10,12 +10,6 @@ from socra_server.adapters.preferences_file import PreferencesFile
 from socra_server.entrypoints import http_server
 
 
-@pytest.fixture(autouse=True)
-def _reset_status_probe():
-    yield
-    http_server.wire_agent_page(lambda: False)
-
-
 async def _request(port: int, method: str = "GET", path: str = "/api/status") -> tuple[str, dict[str, str], bytes]:
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(f"{method} {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())

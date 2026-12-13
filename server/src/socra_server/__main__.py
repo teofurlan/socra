@@ -172,11 +172,18 @@ async def open_listeners(
     logger.info("Exam page on %s", exam.page_url)
 
 
-async def _idle_watch(channel, idle_s: float, poll_s: float = 1.0) -> None:
-    """Return once no agent page has been connected for ``idle_s`` seconds."""
+async def _idle_watch(
+    channel, idle_s: float, poll_s: float = 1.0, on_poll: Callable[[], object] | None = None,
+) -> None:
+    """Return once no agent page has been connected for ``idle_s`` seconds.
+
+    ``on_poll`` runs on every tick, so the caller sees a page that connected between two
+    status requests."""
     idle = 0.0
     while idle < idle_s:
         await asyncio.sleep(poll_s)
+        if on_poll is not None:
+            on_poll()
         idle = 0.0 if channel.is_connected else idle + poll_s
 
 
@@ -227,16 +234,28 @@ def _report_agent_page(agent: AgentApp) -> None:
 
 
 class _AgentPageState:
-    """What this start reports at /api/status: a page is open, or a window was just asked for."""
+    """What this start reports at /api/status: a page is open, or a window was just asked for.
+
+    The grace only covers a window that has not connected yet. Once a page has connected, only
+    a connected page counts: Socra exits at the idle limit after it is closed, and a shortcut
+    pressed in the meantime must open a window instead of trusting a page that is gone."""
 
     def __init__(self) -> None:
         self.agent: AgentApp | None = None
         self._opening_until = time.monotonic() + WINDOW_OPENING_GRACE_S
+        self._page_seen = False
+
+    def observe(self) -> bool:
+        """True while an agent page is connected; remembers that one has been."""
+        if self.agent is not None and self.agent.channel.is_connected:
+            self._page_seen = True
+            return True
+        return False
 
     def page_open(self) -> bool:
-        if self.agent is not None and self.agent.channel.is_connected:
+        if self.observe():
             return True
-        return time.monotonic() < self._opening_until
+        return not self._page_seen and time.monotonic() < self._opening_until
 
 
 async def _standalone(
@@ -259,7 +278,8 @@ async def _standalone(
     try:
         async with http_server.serve_page() as server:
             bound = True
-            # No await between the bind and this line: no request is served unanswered.
+            # asyncio yields once after it starts serving, so a status request in that single turn
+            # would still read the default (no page); wiring right away keeps that gap minimal.
             http_server.wire_agent_page(state.page_open)
             _, agent, loader = _build_apps(asyncio.get_running_loop())
             state.agent = agent
@@ -268,7 +288,7 @@ async def _standalone(
             await asyncio.to_thread(launch, http_server.AGENT_PAGE_URL)
             logger.info("Socra agent mode on %s", http_server.AGENT_PAGE_URL)
             serving = asyncio.create_task(server.serve_forever(), name="http-server")
-            idle = asyncio.create_task(_idle_watch(agent.channel, idle_s, poll_s), name="idle-watch")
+            idle = asyncio.create_task(_idle_watch(agent.channel, idle_s, poll_s, on_poll=state.observe), name="idle-watch")
             await asyncio.wait({serving, idle}, return_when=asyncio.FIRST_COMPLETED)
             for task in (serving, idle):
                 task.cancel()
