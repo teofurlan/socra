@@ -139,6 +139,34 @@ async def test_standalone_leaves_a_foreign_listener_alone(page_port, standalone_
     assert "not Socra" in caplog.text
 
 
+async def test_a_json_body_too_deep_to_decode_is_not_socra(page_port, standalone_started, monkeypatch, caplog):
+    # Python 3.12 raises RecursionError for a deeply nested body and 3.14 does not, so the
+    # decoder failure is forced instead of depending on the interpreter (CI runs 3.12).
+    def too_deep(body):
+        raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+
+    monkeypatch.setattr(main_mod.json, "loads", too_deep)
+
+    async def foreign(reader, writer):
+        await reader.read(1024)
+        writer.write(b'HTTP/1.1 200 OK\r\n\r\n{"app": "socra"}')
+        await writer.drain()
+        writer.close()
+
+    opened: list[str] = []
+    server = await asyncio.start_server(foreign, "127.0.0.1", page_port)
+    try:
+        with caplog.at_level(logging.WARNING):
+            await main_mod._standalone(launch=opened.append)
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert opened == []
+    assert standalone_started == []
+    assert "not Socra" in caplog.text
+
+
 async def test_standalone_leaves_a_silent_listener_alone(page_port, standalone_started, monkeypatch, caplog):
     monkeypatch.setattr(main_mod, "SERVER_PROBE_TIMEOUT_S", 0.05)
     release = asyncio.Event()

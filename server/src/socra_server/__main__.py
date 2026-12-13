@@ -206,7 +206,7 @@ async def _running_socra_status(host: str, port: int) -> dict | None:
         return None
     try:
         status = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):  # a stranger's body can nest too deep to decode
         return None
     return status if isinstance(status, dict) and status.get("app") == "socra" else None
 
