@@ -222,7 +222,8 @@ async def _handle_agent(ws: ServerConnection) -> None:
                 elif msg_type == "speaking_speed":
                     if "speed" in msg:
                         speed_id = msg["speed"]
-                        if not agent.loader.tts.set_speaking_speed(speed_id):
+                        # Stored by the server too, off the loop: the page's own write can lag or fail.
+                        if not await asyncio.to_thread(agent.loader.tts.save_speaking_speed, speed_id):
                             logger.warning("Unknown speaking speed (ignored): %r", speed_id)
                     await ws.send(json.dumps({"type": "speaking_speed", "speed": agent.loader.tts.speaking_speed}))
                 else:
@@ -324,7 +325,8 @@ async def _handle(ws: ServerConnection) -> None:
                 elif msg_type == "speaking_speed":
                     if "speed" in msg:
                         speed_id = msg["speed"]
-                        if not app.loader.tts.set_speaking_speed(speed_id):
+                        # Stored by the server too, off the loop: the page's own write can lag or fail.
+                        if not await asyncio.to_thread(app.loader.tts.save_speaking_speed, speed_id):
                             logger.warning("Unknown speaking speed (ignored): %r", speed_id)
                     await ws.send(json.dumps({"type": "speaking_speed", "speed": app.loader.tts.speaking_speed}))
                 else:

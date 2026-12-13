@@ -272,6 +272,63 @@ def test_speaking_speed_reads_and_tracks_preferences_file(glossary_file, tmp_pat
     assert [scale for _, scale in voice.calls] == [1.15, 1.3, 1.0, 1.15, 1.0]
 
 
+def test_unrelated_preference_write_keeps_a_speed_chosen_here(glossary_file, tmp_path, monkeypatch):
+    """Regression: another preference write must not bring back the stale speed still on disk."""
+    from socra_server.adapters.preferences_file import PreferencesFile
+
+    monkeypatch.delenv("SOCRA_TTS_LENGTH_SCALE", raising=False)
+    prefs = PreferencesFile(tmp_path / "prefs.json")
+    prefs.update({"socra_speaking_speed": "relaxed"})
+
+    voice = FakePiperVoice()
+    tts = PiperTTS(voice_loader=lambda _spec: voice, glossary_path=glossary_file, preferences=prefs)
+    tts.load()
+
+    # The page picks slow; its own write to the file has not landed (or failed).
+    assert tts.set_speaking_speed("slow") is True
+    prefs.update({"socra_theme": "dark"})
+    tts.synthesize("after an unrelated write")
+
+    assert voice.calls[-1][1] == 1.3
+
+
+def test_save_speaking_speed_stores_it_in_the_preferences_file(glossary_file, tmp_path, monkeypatch):
+    from socra_server.adapters.preferences_file import PreferencesFile
+
+    monkeypatch.delenv("SOCRA_TTS_LENGTH_SCALE", raising=False)
+    prefs = PreferencesFile(tmp_path / "prefs.json")
+    prefs.update({"socra_theme": "dark"})
+
+    voice = FakePiperVoice()
+    tts = PiperTTS(voice_loader=lambda _spec: voice, glossary_path=glossary_file, preferences=prefs)
+    tts.load()
+
+    assert tts.save_speaking_speed("turbo") is False
+    assert tts.save_speaking_speed("slow") is True
+    assert tts.speaking_speed == "slow"
+    assert prefs.read() == {"socra_speaking_speed": "slow", "socra_theme": "dark"}
+    tts.synthesize("hello")
+    assert voice.calls[-1][1] == 1.3
+
+
+def test_save_speaking_speed_keeps_the_speed_when_the_file_cannot_be_written(glossary_file, tmp_path, monkeypatch):
+    from socra_server.adapters.preferences_file import PreferencesFile
+
+    monkeypatch.delenv("SOCRA_TTS_LENGTH_SCALE", raising=False)
+    prefs = PreferencesFile(tmp_path / "prefs.json")
+    voice = FakePiperVoice()
+    tts = PiperTTS(voice_loader=lambda _spec: voice, glossary_path=glossary_file, preferences=prefs)
+    tts.load()
+
+    def locked(_changes):
+        raise OSError("locked")
+
+    monkeypatch.setattr(prefs, "update", locked)
+    assert tts.save_speaking_speed("relaxed") is True
+    tts.synthesize("hello")
+    assert voice.calls[-1][1] == 1.15
+
+
 def test_unreadable_preferences_file_does_not_break_synthesis(glossary_file, tmp_path, monkeypatch):
     from socra_server.adapters.preferences_file import PreferencesFile
 
@@ -293,9 +350,11 @@ def test_unreadable_preferences_file_does_not_break_synthesis(glossary_file, tmp
     assert voice.calls[0][1] == 1.3
 
 
-def test_set_speaking_speed_does_not_block_while_voice_loads(glossary_file):
-    """Regression: WS handler on the event loop must not block on model download/load."""
+def test_set_speaking_speed_does_not_block_while_voice_loads(glossary_file, tmp_path):
+    """Regression: the WS handler's speed change must not wait for the model download/load."""
     import threading
+
+    from socra_server.adapters.preferences_file import PreferencesFile
 
     started = threading.Event()
     release = threading.Event()
@@ -306,7 +365,8 @@ def test_set_speaking_speed_does_not_block_while_voice_loads(glossary_file):
         assert release.wait(timeout=5)
         return voice
 
-    tts = PiperTTS(voice_loader=slow_loader, glossary_path=glossary_file)
+    prefs = PreferencesFile(tmp_path / "prefs.json")
+    tts = PiperTTS(voice_loader=slow_loader, glossary_path=glossary_file, preferences=prefs)
     loader_thread = threading.Thread(target=tts.load)
     loader_thread.start()
     try:
@@ -314,7 +374,8 @@ def test_set_speaking_speed_does_not_block_while_voice_loads(glossary_file):
         done = threading.Event()
 
         def update_speed():
-            assert tts.set_speaking_speed("slow") is True
+            assert tts.set_speaking_speed("relaxed") is True
+            assert tts.save_speaking_speed("slow") is True
             assert tts.speaking_speed == "slow"
             done.set()
 
@@ -328,7 +389,7 @@ def test_set_speaking_speed_does_not_block_while_voice_loads(glossary_file):
 
 
 def test_cross_process_aba_preference_update_is_not_dropped(glossary_file, tmp_path, monkeypatch):
-    """Regression: switching relaxed -> slow (WS+PUT) -> relaxed (other process) must not stay stuck at slow."""
+    """Regression: switching relaxed -> slow (WS, stored by this server) -> relaxed (other process) must not stay stuck at slow."""
     from socra_server.adapters.preferences_file import PreferencesFile
 
     monkeypatch.delenv("SOCRA_TTS_LENGTH_SCALE", raising=False)
@@ -340,8 +401,9 @@ def test_cross_process_aba_preference_update_is_not_dropped(glossary_file, tmp_p
     tts.load()
     assert tts.speaking_speed == "relaxed"
 
-    # Process A page switches to slow via WS + PUT, without synthesizing yet.
+    # Process A page switches to slow via WS (the server stores it), then its own PUT lands.
     assert tts.set_speaking_speed("slow") is True
+    assert tts.save_speaking_speed("slow") is True
     prefs.update({"socra_speaking_speed": "slow"})
     # Process B switches back to relaxed on disk before Process A synthesizes.
     PreferencesFile(tmp_path / "prefs.json").update({"socra_speaking_speed": "relaxed"})

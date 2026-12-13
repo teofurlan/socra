@@ -75,6 +75,42 @@ async def test_get_answer_no_client(app):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
+async def test_say_speaks_at_the_stored_speaking_speed(tmp_path, monkeypatch):
+    """The MCP tools reach the real adapter, so they honour the speed from Settings."""
+    from socra_server.adapters.piper_tts import PiperTTS
+    from socra_server.adapters.preferences_file import PreferencesFile
+
+    class RecordingVoice:
+        def __init__(self) -> None:
+            self.scales: list[float] = []
+
+        def synthesize_wav(self, text, wav_file, syn_config=None) -> None:
+            self.scales.append(syn_config.length_scale)
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(22050)
+            wav_file.writeframes(b"\x00\x00" * 10)
+
+    monkeypatch.delenv("SOCRA_TTS_LENGTH_SCALE", raising=False)
+    glossary = tmp_path / "terms.json"
+    glossary.write_text('{"version": 1, "terms": {}}', encoding="utf-8")
+    prefs = PreferencesFile(tmp_path / "prefs.json")
+    prefs.update({"socra_speaking_speed": "slow"})
+    voice = RecordingVoice()
+    tts = PiperTTS(voice_loader=lambda _spec: voice, glossary_path=glossary, preferences=prefs)
+    tts.load()
+
+    loader = FakeLoader()
+    loader.tts = tts
+    channel = PageChannel()
+    app = ExamApp(channel=channel, loader=loader)
+    _connect(channel, _FakePage())
+
+    assert await app.say("Hello world") == {"status": "ok"}
+    assert voice.scales == [1.3]
+
+
+@pytest.mark.asyncio
 async def test_say_sends_state_speaking_and_tts_audio(app, channel):
     page = _FakePage()
     _connect(channel, page)

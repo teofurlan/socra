@@ -325,6 +325,10 @@ async def test_ws_speaking_speed_reaches_real_piper_tts(tmp_path, monkeypatch):
 
             await ws.send(json.dumps({"type": "speaking_speed", "speed": "relaxed"}))
             assert json.loads(await ws.recv()) == {"type": "speaking_speed", "speed": "relaxed"}
+            # The server stores the choice itself, so the file never holds a stale speed.
+            assert prefs.read()[SPEAKING_SPEED_PREFERENCE_KEY] == "relaxed"
             tts.synthesize("second")
+            prefs.update({"socra_theme": "dark"})
+            tts.synthesize("third")
 
-    assert voice.scales == [1.3, 1.15]
+    assert voice.scales == [1.3, 1.15, 1.15]

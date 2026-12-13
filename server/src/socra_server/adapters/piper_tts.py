@@ -95,7 +95,8 @@ class PiperTTS:
         self._glossary_path = glossary_path
         self._preferences = preferences
         self._preferences_sig: tuple[int, int, int] | None = None
-        self._had_pref_speed = False
+        # The stored speed this process last read from or wrote to the file (None: no key).
+        self._disk_speed: str | None = None
         self._glossary: dict[str, str] = {}
         self._voice_id: str = DEFAULT_VOICE_ID
         self._speaking_speed_id: str = DEFAULT_SPEAKING_SPEED_ID
@@ -143,6 +144,30 @@ class PiperTTS:
         self._speaking_speed_id = speed.id
         return True
 
+    def save_speaking_speed(self, speed_id: object) -> bool:
+        """Set the speaking speed and store it in the shared preferences file.
+
+        Blocks on file I/O, so call it off the event loop. Remembering what this
+        process wrote lets the disk sync tell another process's change of the
+        speed from an unrelated preference write. Returns False if unknown.
+        """
+        speed = get_speaking_speed(speed_id)
+        if speed is None:
+            return False
+        self._speaking_speed_id = speed.id
+        if self._preferences is None:
+            return True
+        with self._prefs_lock:
+            # A sync that read the file just before this lock must not undo the choice.
+            self._speaking_speed_id = speed.id
+            try:
+                self._preferences.update({SPEAKING_SPEED_PREFERENCE_KEY: speed.id})
+            except OSError:
+                logger.warning("Could not store speaking speed in %s", self._preferences.path, exc_info=True)
+                return True
+            self._disk_speed = speed.id
+        return True
+
     @property
     def glossary_terms(self) -> list[str]:
         """Written glossary terms (loaded after load()), used to prime the recognizer."""
@@ -178,7 +203,7 @@ class PiperTTS:
 
     def _current_speaking_speed(self) -> SpeakingSpeed:
         speed = get_speaking_speed(self._speaking_speed_id)
-        assert speed is not None  # set_speaking_speed only accepts catalogue ids
+        assert speed is not None  # only catalogue ids are ever stored here
         return speed
 
     def _sync_speaking_speed_from_preferences(self, *, force: bool = False) -> None:
@@ -197,9 +222,7 @@ class PiperTTS:
                 return
             if sig is None:
                 self._preferences_sig = None
-                if self._had_pref_speed:
-                    self._had_pref_speed = False
-                    self._speaking_speed_id = DEFAULT_SPEAKING_SPEED_ID
+                self._follow_disk_speed(None)
                 return
             try:
                 prefs = self._preferences.read()
@@ -207,13 +230,17 @@ class PiperTTS:
                 logger.warning("Could not read speaking speed from %s", self._preferences.path, exc_info=True)
                 return
             self._preferences_sig = sig
-            if SPEAKING_SPEED_PREFERENCE_KEY in prefs:
-                self._had_pref_speed = True
-                speed = get_speaking_speed(prefs[SPEAKING_SPEED_PREFERENCE_KEY])
-                self._speaking_speed_id = speed.id if speed is not None else DEFAULT_SPEAKING_SPEED_ID
-            elif self._had_pref_speed:
-                self._had_pref_speed = False
-                self._speaking_speed_id = DEFAULT_SPEAKING_SPEED_ID
+            self._follow_disk_speed(prefs.get(SPEAKING_SPEED_PREFERENCE_KEY))
+
+    def _follow_disk_speed(self, stored: str | None) -> None:
+        """Adopt the stored speed only when it differs from the one this process last
+        read or wrote, so an unrelated preference write never undoes a speed chosen
+        here. An unknown or removed value means Normal. Call with ``_prefs_lock`` held."""
+        if stored == self._disk_speed:
+            return
+        self._disk_speed = stored
+        speed = get_speaking_speed(stored)
+        self._speaking_speed_id = speed.id if speed is not None else DEFAULT_SPEAKING_SPEED_ID
 
     def _piper_voice(self, voice: Voice) -> Any:
         with self._lock:

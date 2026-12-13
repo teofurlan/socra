@@ -86,6 +86,9 @@ class FakeTTS:
         self._speaking_speed_id = speed.id
         return True
 
+    def save_speaking_speed(self, speed_id: object) -> bool:
+        return self.set_speaking_speed(speed_id)
+
     def synthesize(self, text: str) -> bytes:
         return make_wav_bytes()
 
