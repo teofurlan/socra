@@ -15,7 +15,6 @@ import {
 } from '@/types/voice'
 import { examReducer, initialExamState } from '@/state/examReducer'
 import {
-  getSavedSpeakingSpeed,
   getStoredSpeakingSpeed,
   getStoredTurnMode,
   getStoredVoice,
@@ -89,7 +88,8 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
   const [listeningEpoch, setListeningEpoch] = useState(0)
   const [voices, setVoices] = useState<VoiceCatalog>(EMPTY_VOICE_CATALOG)
   const [speakingSpeed, setSpeakingSpeedState] = useState<SpeakingSpeed>(getStoredSpeakingSpeed)
-  const chosenSpeedRef = useRef<SpeakingSpeed | null>(null)
+  // A choice the server has not confirmed yet; survives reconnects and blocked localStorage.
+  const pendingSpeedRef = useRef<SpeakingSpeed | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
   const mockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isMockActiveRef = useRef<boolean>(false)
@@ -202,7 +202,7 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
 
   const setSpeakingSpeed = useCallback(
     (speed: SpeakingSpeed) => {
-      chosenSpeedRef.current = speed
+      pendingSpeedRef.current = speed
       setStoredSpeakingSpeed(speed)
       setSpeakingSpeedState(speed)
       send({ type: 'speaking_speed', speed })
@@ -386,9 +386,9 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
             ? { type: 'voice', voice: storedVoice }
             : { type: 'voice' }
           socket?.send(JSON.stringify(voiceMsg))
-          const savedSpeed = chosenSpeedRef.current ?? getSavedSpeakingSpeed()
-          const speedMsg: ClientMessage = savedSpeed
-            ? { type: 'speaking_speed', speed: savedSpeed }
+          const pendingSpeed = pendingSpeedRef.current
+          const speedMsg: ClientMessage = pendingSpeed
+            ? { type: 'speaking_speed', speed: pendingSpeed }
             : { type: 'speaking_speed' }
           socket?.send(JSON.stringify(speedMsg))
         }
@@ -402,7 +402,15 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
               return
             }
             if (data.type === 'speaking_speed') {
-              if (isSpeakingSpeed(data.speed)) setSpeakingSpeedState(data.speed)
+              if (isSpeakingSpeed(data.speed)) {
+                const pending = pendingSpeedRef.current
+                // A reply that differs from a pending choice answers an earlier query.
+                if (pending === null || pending === data.speed) {
+                  pendingSpeedRef.current = null
+                  setSpeakingSpeedState(data.speed)
+                  setStoredSpeakingSpeed(data.speed)
+                }
+              }
               return
             }
             if (data.type === 'finished') {

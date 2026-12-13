@@ -11,7 +11,6 @@ import {
 } from '@/types/voice'
 import { agentReducer, initialAgentState } from '@/state/agentReducer'
 import {
-  getSavedSpeakingSpeed,
   getStoredSpeakingSpeed,
   getStoredVoice,
   setStoredSpeakingSpeed,
@@ -38,7 +37,8 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
   const [listeningEpoch, setListeningEpoch] = useState(0)
   const [voices, setVoices] = useState<VoiceCatalog>(EMPTY_VOICE_CATALOG)
   const [speakingSpeed, setSpeakingSpeedState] = useState<SpeakingSpeed>(getStoredSpeakingSpeed)
-  const chosenSpeedRef = useRef<SpeakingSpeed | null>(null)
+  // A choice the server has not confirmed yet; survives reconnects and blocked localStorage.
+  const pendingSpeedRef = useRef<SpeakingSpeed | null>(null)
   // The slash commands and skills of the open session, as the server lists them.
   const [commands, setCommands] = useState<AgentCommand[]>([])
   // The latest dictated text sent back for review; the id changes on every draft.
@@ -125,7 +125,7 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
 
   const setSpeakingSpeed = useCallback(
     (speed: SpeakingSpeed) => {
-      chosenSpeedRef.current = speed
+      pendingSpeedRef.current = speed
       setStoredSpeakingSpeed(speed)
       setSpeakingSpeedState(speed)
       send({ type: 'speaking_speed', speed })
@@ -173,7 +173,15 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
         return
       }
       if (message.type === 'speaking_speed') {
-        if (isSpeakingSpeed(message.speed)) setSpeakingSpeedState(message.speed)
+        if (isSpeakingSpeed(message.speed)) {
+          const pending = pendingSpeedRef.current
+          // A reply that differs from a pending choice answers an earlier query.
+          if (pending === null || pending === message.speed) {
+            pendingSpeedRef.current = null
+            setSpeakingSpeedState(message.speed)
+            setStoredSpeakingSpeed(message.speed)
+          }
+        }
         return
       }
       if (message.type === 'tts_audio') {
@@ -228,8 +236,8 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
         send({ type: 'agent_hello' })
         const storedVoice = getStoredVoice()
         send(storedVoice ? { type: 'voice', voice: storedVoice } : { type: 'voice' })
-        const savedSpeed = chosenSpeedRef.current ?? getSavedSpeakingSpeed()
-        send(savedSpeed ? { type: 'speaking_speed', speed: savedSpeed } : { type: 'speaking_speed' })
+        const pendingSpeed = pendingSpeedRef.current
+        send(pendingSpeed ? { type: 'speaking_speed', speed: pendingSpeed } : { type: 'speaking_speed' })
       }
       socket.onmessage = (event) => {
         if (disposed) return

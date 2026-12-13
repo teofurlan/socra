@@ -177,7 +177,6 @@ describe('storage (shared across page origins, #27)', () => {
     setStoredVoice('dora')
     setStoredTheme('light')
     setStoredReviewDictation(true)
-    setStoredSpeakingSpeed('relaxed')
 
     expect(vi.mocked(sharePreference).mock.calls).toEqual([
       [STORAGE_KEY_MODE, 'push-to-talk'],
@@ -189,7 +188,6 @@ describe('storage (shared across page origins, #27)', () => {
       [STORAGE_KEY_VOICE, 'dora'],
       [STORAGE_KEY_THEME, 'light'],
       [STORAGE_KEY_REVIEW_DICTATION, 'true'],
-      [STORAGE_KEY_SPEAKING_SPEED, 'relaxed'],
     ])
     expect([...SHARED_PREFERENCE_KEYS].sort()).toEqual(
       vi.mocked(sharePreference).mock.calls.map(([key]) => key).sort(),
@@ -237,6 +235,13 @@ describe('storage (speaking speed)', () => {
 
     setStoredSpeakingSpeed('normal')
     expect(getStoredSpeakingSpeed()).toBe('normal')
+  })
+
+  it('caches the speed in localStorage only: the WebSocket is its single channel to the server', () => {
+    vi.mocked(sharePreference).mockClear()
+    setStoredSpeakingSpeed('slow')
+    expect(sharePreference).not.toHaveBeenCalled()
+    expect(SHARED_PREFERENCE_KEYS).not.toContain(STORAGE_KEY_SPEAKING_SPEED)
   })
 
   it('falls back to normal on unknown stored values or blocked localStorage', () => {

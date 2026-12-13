@@ -217,6 +217,11 @@ export function setStoredReviewDictation(review: boolean): void {
   sharePreference(STORAGE_KEY_REVIEW_DICTATION, String(review))
 }
 
+/**
+ * The speaking speed travels only over the WebSocket, and the server is its
+ * only writer. localStorage just caches the last chosen or confirmed value so
+ * the first render shows it before the server answers.
+ */
 export const STORAGE_KEY_SPEAKING_SPEED = 'socra_speaking_speed'
 
 export function getSavedSpeakingSpeed(): SpeakingSpeed | null {
@@ -239,12 +244,12 @@ export function setStoredSpeakingSpeed(speed: SpeakingSpeed): void {
   } catch (err) {
     console.warn('Failed to write speaking speed to localStorage:', err)
   }
-  sharePreference(STORAGE_KEY_SPEAKING_SPEED, speed)
 }
 
 /**
  * Preferences kept by the Socra server for every page origin (#27). The
  * microphone stays per origin: browsers give each origin its own device ids.
+ * The speaking speed is not listed: it travels only over the WebSocket.
  */
 export const SHARED_PREFERENCE_KEYS: readonly string[] = [
   STORAGE_KEY_MODE,
@@ -256,5 +261,4 @@ export const SHARED_PREFERENCE_KEYS: readonly string[] = [
   STORAGE_KEY_VOICE,
   STORAGE_KEY_THEME,
   STORAGE_KEY_REVIEW_DICTATION,
-  STORAGE_KEY_SPEAKING_SPEED,
 ]

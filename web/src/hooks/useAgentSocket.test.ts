@@ -455,19 +455,81 @@ describe('useAgentSocket', () => {
     ])
   })
 
-  it('sends stored speaking speed on open and updates it when changed', () => {
+  it('does not resend the cached speed on open: only queries, and still shows the cache', () => {
     window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, 'slow')
     const { result, ws } = connected()
     expect(result.current.speakingSpeed).toBe('slow')
-    expect(ws.sent()).toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+    expect(ws.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(ws.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+  })
 
-    act(() => {
-      result.current.setSpeakingSpeed('relaxed')
-    })
+  // The speed is never PUT to /api/preferences; storage.test.ts pins that at the source.
+  it('sends a chosen speed and caches it', () => {
+    const { result, ws } = connected()
+
+    act(() => result.current.setSpeakingSpeed('relaxed'))
 
     expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('relaxed')
     expect(result.current.speakingSpeed).toBe('relaxed')
     expect(ws.sent()).toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+  })
+
+  it('reconnect without a pending choice only queries, even when localStorage holds an older speed', () => {
+    const { ws } = connected()
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, 'relaxed')
+
+    act(() => ws.drop())
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = FakeWebSocket.latest()
+    act(() => reconnected.open())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(reconnected.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+  })
+
+  it('sends a choice made while disconnected when the socket reconnects', () => {
+    const { result, ws } = connected()
+    act(() => ws.drop())
+
+    act(() => result.current.setSpeakingSpeed('relaxed'))
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = FakeWebSocket.latest()
+    act(() => reconnected.open())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+  })
+
+  it('a confirming reply clears the pending choice so the next reconnect only queries', () => {
+    const { result, ws } = connected()
+    act(() => result.current.setSpeakingSpeed('slow'))
+    act(() => ws.receive({ type: 'speaking_speed', speed: 'slow' }))
+
+    act(() => ws.drop())
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = FakeWebSocket.latest()
+    act(() => reconnected.open())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(reconnected.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+  })
+
+  it('ignores a stale reply that differs from a pending choice', () => {
+    const { result, ws } = connected()
+    act(() => result.current.setSpeakingSpeed('slow'))
+
+    act(() => ws.receive({ type: 'speaking_speed', speed: 'relaxed' }))
+    expect(result.current.speakingSpeed).toBe('slow')
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('slow')
+
+    act(() => ws.receive({ type: 'speaking_speed', speed: 'slow' }))
+    expect(result.current.speakingSpeed).toBe('slow')
+  })
+
+  it('caches a server reply in localStorage', () => {
+    const { result, ws } = connected()
+    act(() => ws.receive({ type: 'speaking_speed', speed: 'relaxed' }))
+    expect(result.current.speakingSpeed).toBe('relaxed')
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('relaxed')
   })
 
   it('queries speaking speed without overwriting server when unset and syncs from server reply', () => {
