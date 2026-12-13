@@ -80,6 +80,7 @@ async def test_default_ws_port_is_left_out_of_the_page_url(tmp_path, monkeypatch
 
 @pytest.mark.asyncio
 async def test_open_page_launches_and_reports_this_process_page_url(tmp_path, monkeypatch):
+    (tmp_path / "index.html").write_text("<h1>Exam page</h1>")
     launcher = Mock()
     app = ExamApp(PageChannel(), FakeLoader(), web_dist=tmp_path, launcher=launcher)
     app.page_url = "http://localhost:51000/?ws=51001"
@@ -128,6 +129,7 @@ async def test_a_listener_failure_leaves_the_mcp_tools_running(tmp_path, monkeyp
 async def test_the_default_launcher_opens_this_process_page_url(tmp_path, monkeypatch):
     from socra_server.adapters import browser
 
+    (tmp_path / "index.html").write_text("<h1>Exam page</h1>")
     opened: list[str] = []
     monkeypatch.setattr(browser.sys, "platform", "linux")
     monkeypatch.setattr(browser.webbrowser, "open", opened.append)
