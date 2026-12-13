@@ -35,19 +35,47 @@ def test_two_stores_on_one_path_do_not_lose_each_others_update(tmp_path):
         assert resume.wait(timeout=5)
         return prefs
 
+    class ObservedLock:
+        """Records whether the second update found the lock already held."""
+
+        def __init__(self, real):
+            self.real = real
+            self.attempted = threading.Event()
+            self.contended = False
+
+        def __enter__(self):
+            acquired = self.real.acquire(blocking=False)
+            self.contended = not acquired
+            self.attempted.set()
+            if not acquired:
+                self.real.acquire()
+            return self
+
+        def __exit__(self, *exc):
+            self.real.release()
+
     first.read = paused_read  # type: ignore[method-assign]
+    second._lock = ObservedLock(second._lock)  # type: ignore[assignment]
     t1 = threading.Thread(target=lambda: first.update({"a": "1"}))
     t2 = threading.Thread(target=lambda: second.update({"b": "2"}))
     t1.start()
     try:
-        assert reading.wait(timeout=2)
+        assert reading.wait(timeout=5)
         t2.start()
-        t2.join(timeout=0.5)  # with one shared lock, this waits for the first update
+        # The first update holds its lock while paused, so the order below comes
+        # from the lock itself; the timeouts only catch a hang.
+        assert second._lock.attempted.wait(timeout=5)
+        if not second._lock.contended:
+            # Separate locks: let the second update finish inside the first's
+            # read-modify-write, so the first then overwrites it.
+            t2.join(timeout=5)
     finally:
         resume.set()
         t1.join(timeout=5)
-        if t2.is_alive() or t2.ident is not None:
+        if t2.ident is not None:
             t2.join(timeout=5)
+    assert not t1.is_alive() and not t2.is_alive()
+    assert second._lock.contended, "the second update did not wait for the first"
     assert PreferencesFile(path).read() == {"a": "1", "b": "2"}
 
 
