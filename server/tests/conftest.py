@@ -143,6 +143,16 @@ def isolated_preferences(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("SOCRA_PREFERENCES_FILE", str(tmp_path_factory.mktemp("prefs") / "preferences.json"))
 
 
+@pytest.fixture(autouse=True)
+def reset_agent_page_status():
+    """/api/status reads a module-level probe that a start or an MCP server wires; no test
+    may inherit another's."""
+    from socra_server.entrypoints import http_server
+
+    yield
+    http_server.wire_agent_page(lambda: False)
+
+
 @pytest.fixture
 def loader():
     return FakeLoader()

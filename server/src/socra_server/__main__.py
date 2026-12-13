@@ -2,17 +2,19 @@
 
 ``socra-server --agent`` starts the same WebSocket and HTTP servers without
 MCP stdio and opens the agent page; if Socra is already running (for example
-as an exam MCP server), it only opens the page.
+as an exam MCP server), it opens a page only when no agent page is open.
 """
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
 from contextlib import AsyncExitStack
+import json
 import logging
 import os
 from pathlib import Path
 import sys
+import time
 
 import anyio
 from mcp.server.stdio import stdio_server
@@ -61,6 +63,10 @@ SERVER_PROBE_TIMEOUT_S = 0.5
 # reconnects within a couple of seconds, so closing the page ends Socra soon after.
 DEFAULT_AGENT_IDLE_S = 15.0
 AGENT_IDLE_S = float(os.environ.get("SOCRA_AGENT_IDLE_S", str(DEFAULT_AGENT_IDLE_S)))
+# A start that wins the port has just asked for a window, and the page takes a moment to
+# connect. For this long that window counts as an agent page, so a second start pressed at
+# the same moment does not open another one.
+WINDOW_OPENING_GRACE_S = 30.0
 SW_HIDE = 0
 
 
@@ -166,12 +172,90 @@ async def open_listeners(
     logger.info("Exam page on %s", exam.page_url)
 
 
-async def _idle_watch(channel, idle_s: float, poll_s: float = 1.0) -> None:
-    """Return once no agent page has been connected for ``idle_s`` seconds."""
+async def _idle_watch(
+    channel, idle_s: float, poll_s: float = 1.0, on_poll: Callable[[], object] | None = None,
+) -> None:
+    """Return once no agent page has been connected for ``idle_s`` seconds.
+
+    ``on_poll`` runs on every tick, so the caller sees a page that connected between two
+    status requests."""
     idle = 0.0
     while idle < idle_s:
         await asyncio.sleep(poll_s)
+        if on_poll is not None:
+            on_poll()
         idle = 0.0 if channel.is_connected else idle + poll_s
+
+
+async def _running_socra_status(host: str, port: int) -> dict | None:
+    """What a Socra on the page port says at /api/status, or None when the listener is
+    not Socra (it is silent, slow, or answers something else)."""
+    try:
+        async with asyncio.timeout(SERVER_PROBE_TIMEOUT_S * 4):
+            reader, writer = await asyncio.open_connection(host, port)
+            try:
+                writer.write(f"GET {http_server.STATUS_PATH} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+                await writer.drain()
+                raw = await reader.read(4096)
+            finally:
+                writer.close()
+    except (OSError, TimeoutError):
+        return None
+    head, _, body = raw.partition(b"\r\n\r\n")
+    if not head.startswith(b"HTTP/1.1 200"):
+        return None
+    try:
+        status = json.loads(body)
+    except (ValueError, RecursionError):  # a stranger's body can nest too deep to decode
+        return None
+    return status if isinstance(status, dict) and status.get("app") == "socra" else None
+
+
+async def _join_running_socra(launch: Callable[[str], None]) -> None:
+    """The page port is taken: open a window only if it is Socra and has no agent page."""
+    status = await _running_socra_status(http_server.HTTP_HOST, http_server.HTTP_PORT)
+    if status is None:
+        logger.warning(
+            "Port %d is in use by something that is not Socra; not starting another server",
+            http_server.HTTP_PORT,
+        )
+        return
+    if status.get("agent_page"):
+        logger.info("Socra is already running with an agent page; nothing to open")
+        return
+    logger.info("Socra is already running without an agent page; opening one")
+    await asyncio.to_thread(launch, http_server.AGENT_PAGE_URL)
+
+
+def _report_agent_page(agent: AgentApp) -> None:
+    """Let /api/status say whether this process's agent page is open (the exam MCP server
+    serves it too), so a shortcut pressed meanwhile does not open a second window."""
+    http_server.wire_agent_page(lambda: agent.channel.is_connected)
+
+
+class _AgentPageState:
+    """What this start reports at /api/status: a page is open, or a window was just asked for.
+
+    The grace only covers a window that has not connected yet. Once a page has connected, only
+    a connected page counts: Socra exits at the idle limit after it is closed, and a shortcut
+    pressed in the meantime must open a window instead of trusting a page that is gone."""
+
+    def __init__(self) -> None:
+        self.agent: AgentApp | None = None
+        self._opening_until = time.monotonic() + WINDOW_OPENING_GRACE_S
+        self._page_seen = False
+
+    def observe(self) -> bool:
+        """True while an agent page is connected; remembers that one has been."""
+        if self.agent is not None and self.agent.channel.is_connected:
+            self._page_seen = True
+            return True
+        return False
+
+    def page_open(self) -> bool:
+        if self.observe():
+            return True
+        return not self._page_seen and time.monotonic() < self._opening_until
 
 
 async def _standalone(
@@ -179,33 +263,48 @@ async def _standalone(
     idle_s: float = AGENT_IDLE_S,
     poll_s: float = 1.0,
 ) -> None:
-    """Agent-mode start: reuse a running Socra, or run HTTP + WebSocket without MCP.
+    """Agent-mode start: run HTTP + WebSocket without MCP, or join a running Socra.
+
+    The page port is bound first, so two starts at the same moment cannot both
+    win it: a bind failure means another process is listening, and /api/status
+    tells whether that is Socra and whether it already has an agent page.
 
     It stops by itself once no agent page has been open for ``idle_s``, so it
     never keeps the ports an exam MCP server needs.
     """
-    if await server_running(http_server.HTTP_HOST, http_server.HTTP_PORT):
-        logger.info("Socra is already running; opening the agent page")
-        await asyncio.to_thread(launch, http_server.AGENT_PAGE_URL)
-        return
-    _, agent, loader = _build_apps(asyncio.get_running_loop())
-    loader.start()
-    ws_task = asyncio.create_task(ws_server.serve_forever(), name="ws-server")
+    state = _AgentPageState()
+    agent = ws_task = None
+    bound = False
     try:
         async with http_server.serve_page() as server:
+            bound = True
+            # asyncio yields once after it starts serving, so a status request in that single turn
+            # would still read the default (no page); wiring right away keeps that gap minimal.
+            http_server.wire_agent_page(state.page_open)
+            _, agent, loader = _build_apps(asyncio.get_running_loop())
+            state.agent = agent
+            loader.start()
+            ws_task = asyncio.create_task(ws_server.serve_forever(), name="ws-server")
             await asyncio.to_thread(launch, http_server.AGENT_PAGE_URL)
             logger.info("Socra agent mode on %s", http_server.AGENT_PAGE_URL)
             serving = asyncio.create_task(server.serve_forever(), name="http-server")
-            idle = asyncio.create_task(_idle_watch(agent.channel, idle_s, poll_s), name="idle-watch")
+            idle = asyncio.create_task(_idle_watch(agent.channel, idle_s, poll_s, on_poll=state.observe), name="idle-watch")
             await asyncio.wait({serving, idle}, return_when=asyncio.FIRST_COMPLETED)
             for task in (serving, idle):
                 task.cancel()
             await asyncio.gather(serving, idle, return_exceptions=True)
             logger.info("No agent page for %.0f s; stopping agent mode", idle_s)
+    except OSError as exc:
+        if bound:
+            raise
+        logger.info("Page port %d is taken (%s); asking what is running there", http_server.HTTP_PORT, exc)
+        await _join_running_socra(launch)
     finally:
-        ws_task.cancel()
-        await asyncio.gather(ws_task, return_exceptions=True)
-        await agent.shutdown()
+        if ws_task is not None:
+            ws_task.cancel()
+            await asyncio.gather(ws_task, return_exceptions=True)
+        if agent is not None:
+            await agent.shutdown()
 
 
 async def _amain(protocol_stdout) -> None:
@@ -224,6 +323,7 @@ async def _amain(protocol_stdout) -> None:
         # loading never blocks them.
         async with AsyncExitStack() as listeners:
             await open_listeners(listeners, exam)
+            _report_agent_page(agent)
             logger.debug("socra-server started; MCP handshake available immediately")
 
             # Run MCP over stdio (blocks until the client disconnects / process exits)
