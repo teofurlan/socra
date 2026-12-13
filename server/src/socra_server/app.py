@@ -296,10 +296,16 @@ class ExamApp:
         return result
 
     async def open_page(self) -> dict:
-        """Open the visible page if needed and wait at most 15 seconds in total."""
+        """Open the visible page if needed and wait at most 15 seconds in total.
+
+        Answers at once, opening no window, when the page has not been built.
+        """
         if self.channel.is_connected:
             return {"status": "connected"}
         if self.page_url is None:
+            return self._no_client()
+        if not (self.web_dist / "index.html").is_file():
+            # Without a build the window would only show a 404 and could never connect.
             return self._no_client()
         try:
             async with asyncio.timeout(OPEN_PAGE_TIMEOUT_S):

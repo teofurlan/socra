@@ -107,15 +107,28 @@ async def test_open_page_reuses_connected_page_without_launching():
 
 @pytest.mark.asyncio
 async def test_open_page_times_out_with_fake_launcher(tmp_path, monkeypatch):
+    (tmp_path / "index.html").write_text("exam")
     launcher = Mock()
     app = ExamApp(PageChannel(), FakeLoader(), web_dist=tmp_path, launcher=launcher)
     monkeypatch.setattr("socra_server.app.OPEN_PAGE_TIMEOUT_S", 0.03)
+    start = perf_counter()
+    assert await tool_call(app, "open_page", {}) == {"status": "no_client", "url": "http://localhost:8767/"}
+    assert perf_counter() - start < 1
+    launcher.assert_called_once_with("http://localhost:8767/")
+
+
+@pytest.mark.asyncio
+async def test_open_page_without_a_build_answers_at_once_and_opens_no_window(tmp_path, monkeypatch):
+    # No web/dist: a window would only show a 404 and the page could never connect (#143).
+    launcher = Mock()
+    app = ExamApp(PageChannel(), FakeLoader(), web_dist=tmp_path, launcher=launcher)
+    monkeypatch.setattr("socra_server.app.OPEN_PAGE_TIMEOUT_S", 5)
     start = perf_counter()
     assert await tool_call(app, "open_page", {}) == {
         "status": "no_client", "url": "http://localhost:8767/", "hint": "run pnpm -C web build",
     }
     assert perf_counter() - start < 1
-    launcher.assert_called_once_with("http://localhost:8767/")
+    launcher.assert_not_called()
 
 
 @pytest.mark.asyncio
