@@ -570,3 +570,38 @@ def test_a_deck_path_deeper_than_the_limit_is_cut_to_its_first_levels(tmp_path):
     card = read_apkg(write_apkg(package, tmp_path / "deep.apkg")).cards[0]
 
     assert card.deck == "::".join(f"L{n}" for n in range(levels))
+
+
+# --- Review findings (#154), third round ---------------------------------------------------------
+
+def test_the_readability_pass_stops_once_it_has_unpacked_more_than_its_scan_budget(tmp_path, monkeypatch):
+    from socra_server.adapters import anki_package
+
+    package = Package(decks={1: "Default"})
+    package.media = [(f"p{i}.png", b"A" * 100) for i in range(10)]
+    for number in range(10):
+        package.note(number + 1, BASIC, [f'Q{number} <img src="p{number}.png">', "Yes"], 1)
+    path = write_apkg(package, tmp_path / "scan.apkg")
+    monkeypatch.setattr(anki_package, "MAX_MEDIA_SCAN_BYTES", 350)
+    unpacked = []
+    real = anki_package._image
+    monkeypatch.setattr(
+        anki_package, "_image", lambda *args: unpacked.append(args[1]) or real(*args)
+    )
+
+    with pytest.raises(AnkiPackageError, match="images"):
+        read_apkg(path)
+
+    # 100 bytes each: the fourth image crosses 350, and the other six are never unpacked.
+    assert len(unpacked) == 4
+
+
+def test_images_within_the_scan_budget_still_import(tmp_path, monkeypatch):
+    from socra_server.adapters import anki_package
+
+    monkeypatch.setattr(anki_package, "MAX_MEDIA_SCAN_BYTES", 105)
+    package = _media_package(('Kept? <img src="a.png">', "Yes"))
+
+    contents = read_apkg(write_apkg(package, tmp_path / "within.apkg"))
+
+    assert [c.question for c in contents.cards] == ["Kept?"]

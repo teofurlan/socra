@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import random
 
-from socra_server.domain.decks import MAX_ASKS, RETRY_GAP, Card, Deck, DeckExam
+from socra_server.domain.decks import MAX_ASKS, MAX_DRAWS, RETRY_GAP, Card, Deck, DeckExam
 
 
 def _deck(*paths: str) -> Deck:
@@ -202,3 +202,57 @@ def test_an_attempt_number_from_one_exam_is_refused_by_the_next_exam_of_a_sessio
     assert "earlier" in new.grade("0", "correct", attempt=held)
     assert new.score()["correct"] == 0
     assert new.grade("0", "correct", attempt=current) == "Graded."
+
+
+# --- Review findings (#154), third round ---------------------------------------------------------
+
+def test_a_skip_for_an_earlier_draw_is_refused_and_changes_nothing():
+    deck = _deck("A", "A")
+    exam = DeckExam(deck, deck.cards, random.Random(2))
+    first, _, _ = exam.next()
+    stale = exam.attempt(first.id)
+    exam.grade(first.id, "correct")
+    second = exam.next()[0]
+
+    assert "earlier" in exam.skip_refusal(stale)
+    assert exam.skip_refusal(exam.attempt(second.id)) is None
+    # Nothing changed: the card pending now is still pending and can be graded.
+    assert exam.grade(second.id, "correct") == "Graded."
+
+
+def test_a_skip_with_no_attempt_drops_whatever_is_pending():
+    deck = _deck("A", "A")
+    exam = DeckExam(deck, deck.cards, random.Random(2))
+    dropped = exam.next()[0]
+
+    assert exam.skip_refusal(None) is None
+    kept = exam.next(skip=True)[0]
+    exam.grade(kept.id, "correct")
+    assert exam.next() is None and exam.score()["ungraded"] == 1 and dropped.id != kept.id
+
+
+def test_a_card_interrupted_on_its_last_graded_ask_still_comes_back():
+    deck = _deck("A")
+    exam = DeckExam(deck, deck.cards, random.Random(0))
+    for _ in range(MAX_ASKS - 1):
+        exam.next()
+        exam.grade("0", "incorrect")
+    exam.next()  # the last allowed ask, interrupted before it was graded
+
+    again = exam.next()
+
+    assert again is not None and again[0].id == "0" and again[2] is True
+    assert "will not come back" in exam.grade("0", "incorrect")
+    assert exam.next() is None
+
+
+def test_a_card_that_is_never_graded_is_still_given_up_on():
+    deck = _deck("A")
+    exam = DeckExam(deck, deck.cards, random.Random(0))
+
+    draws = 0
+    while exam.next() is not None:
+        draws += 1
+        assert draws < 100
+
+    assert draws == MAX_DRAWS and exam.score()["ungraded"] == 1

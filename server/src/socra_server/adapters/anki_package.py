@@ -38,6 +38,10 @@ MAX_COLLECTION_BYTES = 256 * 1024 * 1024
 MAX_MEDIA_MAP_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_MEDIA_TOTAL_BYTES = 256 * 1024 * 1024
+# The most the readability pass unpacks (and lets go again) before the import is refused. It sees
+# images that no card keeps, so it is above MAX_MEDIA_TOTAL_BYTES, which counts kept media only;
+# without it a small package of highly compressible images could cost gigabytes of work.
+MAX_MEDIA_SCAN_BYTES = 2 * MAX_MEDIA_TOTAL_BYTES
 MAX_CARDS = 50_000
 # A field or template longer than this is not a study card; its note is skipped, which also keeps
 # the template and cloze patterns away from inputs long enough to make them slow.
@@ -196,8 +200,19 @@ def _image(package: zipfile.ZipFile, index: int, names: set[str]) -> bytes | Non
 
 
 def _readable_media(package: zipfile.ZipFile, wanted: dict[int, str], names: set[str]) -> set[str]:
-    """The renamed images that can be read, each unpacked and let go again (one at a time)."""
-    return {renamed for index, renamed in wanted.items() if _image(package, index, names) is not None}
+    """The renamed images that can be read, each unpacked and let go again (one at a time). The
+    bytes unpacked here are budgeted by MAX_MEDIA_SCAN_BYTES; going past it refuses the import."""
+    readable: set[str] = set()
+    scanned = 0
+    for index, renamed in wanted.items():
+        data = _image(package, index, names)
+        if data is None:
+            continue
+        scanned += len(data)
+        if scanned > MAX_MEDIA_SCAN_BYTES:
+            raise AnkiPackageError("The deck's images are larger than Socra accepts.")
+        readable.add(renamed)
+    return readable
 
 
 def _read_media(package: zipfile.ZipFile, wanted: dict[int, str], names: set[str]) -> dict[str, bytes]:

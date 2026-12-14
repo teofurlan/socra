@@ -33,6 +33,7 @@ from socra_server.ports import SocraToolbox
 VERDICTS = ("correct", "partial", "incorrect")
 SEARCH_LIMIT = 5
 _NO_DECKS = "Decks are not available in this session."
+_NOT_EXAM_MODE = "The deck exam belongs to Exam mode; nothing was changed. Switch to Exam mode to continue it."
 ToolHandler = Callable[[SocraToolbox, dict[str, Any]], Awaitable[str]]
 
 
@@ -75,9 +76,16 @@ async def _start_deck(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
 
 
 async def _next_card(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
-    if args.get("skip") is True:
+    if args.get("skip") is not True:
+        return await toolbox.next_card()
+    attempt = args.get("attempt")
+    if attempt is None or attempt == "":
         return await toolbox.next_card(skip=True)
-    return await toolbox.next_card()
+    try:
+        number = int(attempt)
+    except (TypeError, ValueError):
+        return "The attempt must be the whole number next_card gave; nothing was skipped."
+    return await toolbox.next_card(skip=True, attempt=number)
 
 
 async def _search_transcript(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
@@ -305,12 +313,14 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "the import could not recover), answer_needs_picture (the answer has no text, so it cannot "
         "be graded), attempt (pass it to record_exam_result), position of total and whether it is "
         "a retry. A card drawn "
-        "and not graded comes back at the end; pass skip true to drop it instead (a card you cannot "
-        "ask). Returns finished with the score when no card is left.",
+        "and not graded comes back at the end; pass skip true and that card's attempt to drop it "
+        "instead (a card you cannot ask): a skip for an earlier draw is refused. Returns finished "
+        "with the score when no card is left.",
         {
             "type": "object",
             "properties": {
                 "skip": {"type": "boolean", "description": "Drop the ungraded card just drawn instead of asking it again later"},
+                "attempt": {"type": "integer", "description": "With skip: the attempt of the card to drop, from next_card"},
             },
         },
         _next_card,
@@ -336,6 +346,13 @@ class CallbackToolbox:
     replay: Callable[[Any], Awaitable[str]]
     # The deck tools (DeckSession); a session without them answers that decks are unavailable.
     decks: Any = None
+    # The mode the session is in now. The deck exam survives a mode switch, so the deck tools
+    # answer only in Exam mode (a mode that lists record_exam_result could grade its cards).
+    # None: no restriction.
+    mode: Callable[[], str | None] | None = None
+
+    def _outside_exam(self) -> bool:
+        return self.mode is not None and self.mode() != "exam"
 
     async def switch_mode(self, target: str) -> str:
         return await self.switch(target)
@@ -347,6 +364,8 @@ class CallbackToolbox:
             return await self.record(question, verdict, note)
         if self.decks is None:
             return f"{await self.record(question, verdict, note)} {_NO_DECKS}"
+        if self._outside_exam():
+            return _NOT_EXAM_MODE
         # Grade first: a card that was not drawn, or was graded already, records nothing.
         accepted, graded = self.decks.grade(card, verdict, attempt=attempt)
         if not accepted:
@@ -354,13 +373,19 @@ class CallbackToolbox:
         return f"{await self.record(question, verdict, note)} {graded}"
 
     async def import_deck(self, path: str) -> str:
+        if self.decks is not None and self._outside_exam():
+            return _NOT_EXAM_MODE
         return await self.decks.import_deck(path) if self.decks is not None else _NO_DECKS
 
     async def start_deck(self, deck: str, subdeck: str = "") -> str:
+        if self.decks is not None and self._outside_exam():
+            return _NOT_EXAM_MODE
         return await self.decks.start_deck(deck, subdeck) if self.decks is not None else _NO_DECKS
 
-    async def next_card(self, skip: bool = False) -> str:
-        return await self.decks.next_card(skip) if self.decks is not None else _NO_DECKS
+    async def next_card(self, skip: bool = False, attempt: int | None = None) -> str:
+        if self.decks is not None and self._outside_exam():
+            return _NOT_EXAM_MODE
+        return await self.decks.next_card(skip, attempt) if self.decks is not None else _NO_DECKS
 
     async def search_transcript(self, query: str, limit: int) -> list[Any]:
         return await self.search(query, limit)

@@ -19,6 +19,10 @@ VERDICTS = ("correct", "partial", "incorrect")
 RETRY_GAP = 3
 # How many times one card is asked at most, its first time included.
 MAX_ASKS = 3
+# How many times one card is drawn at most. A draw the agent never graded (the user interrupted)
+# does not use up an ask, so a card is never lost on its last ask; this bounds how often that can
+# repeat, so an exam whose agent never grades still ends.
+MAX_DRAWS = 2 * MAX_ASKS
 MAX_MISSED_LISTED = 10
 
 
@@ -79,7 +83,9 @@ class Deck:
 
 @dataclasses.dataclass
 class _Progress:
+    # Draws of the card, graded or not; ``graded`` counts the ones that got a verdict.
     asks: int = 0
+    graded: int = 0
     # The ticket of the current ask (see ``DeckExam``); 0 before the card is drawn.
     ticket: int = 0
     verdict: str | None = None
@@ -113,10 +119,10 @@ class DeckExam:
         """The next card, its position among first asks and whether it is a retry; None at the end.
 
         A card drawn and not graded (the user interrupted, the call was repeated) goes back to
-        the end of the queue while it has asks left, so moving on never loses it; ``skip``
-        drops it instead (it counts as ungraded)."""
+        the end of the queue, even on its last ask, so moving on never loses it; only MAX_DRAWS
+        stops that. ``skip`` drops it instead (it counts as ungraded)."""
         for card_id in sorted(self._awaiting, key=list(self._cards).index):
-            if not skip and self._progress[card_id].asks < MAX_ASKS:
+            if not skip and self._progress[card_id].asks < MAX_DRAWS:
                 self._queue.append(card_id)
         self._awaiting.clear()
         if not self._queue:
@@ -130,6 +136,17 @@ class DeckExam:
             self._first_asks += 1
         self._awaiting.add(card_id)
         return self._cards[card_id], self._first_asks, retry
+
+    def skip_refusal(self, attempt: int | None) -> str | None:
+        """Why a skip of the draw ``attempt`` cannot be taken now; None when it can. Without an
+        ``attempt`` a skip drops whatever is pending. A skip is tied to the draw it was meant for,
+        so one that arrives late never drops a later draw, or a card of another exam."""
+        if attempt is None or any(self._progress[card_id].ticket == attempt for card_id in self._awaiting):
+            return None
+        return (
+            f"That skip is for an earlier draw (attempt {attempt}); the card pending now is not "
+            "that one, so nothing was skipped."
+        )
 
     def attempt(self, card_id: str) -> int:
         """The ticket of this card's current ask: a number no other draw of the session shares."""
@@ -164,9 +181,10 @@ class DeckExam:
         self._awaiting.discard(card_id)
         progress = self._progress[card_id]
         progress.verdict = verdict
+        progress.graded += 1
         if verdict == "correct":
             return "Graded."
-        if progress.asks >= MAX_ASKS:
+        if progress.graded >= MAX_ASKS:
             return f"Graded; card {card_id} was asked {MAX_ASKS} times and will not come back."
         self._queue.insert(min(RETRY_GAP, len(self._queue)), card_id)
         return "Graded; this card will be asked again later."
