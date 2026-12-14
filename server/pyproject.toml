@@ -13,6 +13,7 @@ dependencies = [
     "claude-agent-sdk>=0.2.170",
     # .apkg collections are zstd-compressed; Python 3.14+ has compression.zstd
     "zstandard>=0.23; python_version < '3.14'",
+    "fsrs>=6.3,<7",
 ]
 
 [project.scripts]
