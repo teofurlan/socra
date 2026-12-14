@@ -163,3 +163,40 @@ def test_an_exam_tells_whether_a_card_was_graded():
     assert not exam.was_graded(card.id)
     exam.grade(card.id, "incorrect")
     assert exam.was_graded(card.id) and not exam.was_graded("1")
+
+
+# --- Review findings (#154), second round --------------------------------------------------------
+
+def test_a_card_whose_answer_has_no_text_cannot_be_graded():
+    deck = Deck(id="0" * 16, name="d", cards=(
+        Card(id="1", deck="A", question="Which one?", answer="", answer_images=("m0.png",)),
+    ))
+    exam = DeckExam(deck, deck.cards, random.Random(0))
+    exam.next()
+
+    assert "no text" in exam.grade("1", "correct")
+    assert exam.score()["ungraded"] == 1 and exam.remaining == 0
+
+
+def test_a_verdict_for_an_earlier_ask_of_the_card_is_refused():
+    deck = _deck("A")
+    exam = DeckExam(deck, deck.cards, random.Random(0))
+
+    card = exam.next()[0]
+    assert exam.attempt(card.id) == 1
+    exam.next()  # drawn again without a verdict: the second ask of the same card
+    assert exam.attempt(card.id) == 2
+
+    assert "earlier" in exam.grade(card.id, "correct", attempt=1)
+    assert exam.score()["correct"] == 0
+    assert exam.grade(card.id, "correct", attempt=2) == "Graded."
+    assert exam.grade(card.id, "correct") != "Graded."  # no longer awaiting a verdict
+
+
+def test_a_verdict_without_an_attempt_grades_the_current_ask():
+    deck = _deck("A")
+    exam = DeckExam(deck, deck.cards, random.Random(0))
+    card = exam.next()[0]
+    exam.next()
+
+    assert exam.grade(card.id, "correct") == "Graded."

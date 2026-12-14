@@ -237,3 +237,128 @@ def test_an_unreadable_deck_file_loads_as_missing(tmp_path):
     (tmp_path / "0123456789abcdef" / "deck.json").write_text("[]", encoding="utf-8")
 
     assert store.load("0123456789abcdef") is None
+
+
+# --- Review findings (#154), second round --------------------------------------------------------
+
+def _picture_package():
+    from tests.apkg_builder import BASIC, Package
+
+    package = Package(decks={1: "Default"})
+    package.media = [("a.png", b"png"), ("evil.svg", b"<svg/>")]
+    package.note(1, BASIC, ["Which shape?", '<img src="a.png">'], 1)
+    package.note(2, BASIC, ['Where is it? <img src="evil.svg">', "Here"], 1)
+    return package
+
+
+async def _started(tmp_path, package, seed=0):
+    path = write_apkg(package, tmp_path / "Deck.apkg")
+    app, toolbox = await _exam_session(tmp_path, DeckSession(DeckStore(tmp_path / "decks"), random.Random(seed)))
+    deck = (await _call(toolbox, "import_deck", path=str(path)))["deck"]
+    await _call(toolbox, "start_deck", deck=deck)
+    return app, toolbox
+
+
+async def test_next_card_says_when_a_picture_was_lost_or_is_the_whole_answer(tmp_path):
+    _, toolbox = await _started(tmp_path, _picture_package())
+
+    cards = {c["question"]: c for c in [await _call(toolbox, "next_card") for _ in range(2)]}
+
+    assert cards["Which shape?"]["answer_needs_picture"] is True
+    assert cards["Which shape?"]["question_missing_images"] == 0
+    assert cards["Where is it?"]["question_missing_images"] == 1
+    assert cards["Where is it?"]["answer_needs_picture"] is False
+
+
+async def test_a_card_whose_answer_is_only_a_picture_is_not_graded(tmp_path):
+    app, toolbox = await _started(tmp_path, _picture_package())
+    cards = [await _call(toolbox, "next_card") for _ in range(2)]
+    picture = next(c for c in cards if c["answer_needs_picture"])
+
+    reply = await _call(toolbox, "record_exam_result", question=picture["question"], verdict="correct",
+                        card=picture["card"])
+
+    assert "no text" in reply and app._facts.exam_results == []
+
+
+async def test_a_verdict_for_an_earlier_ask_of_a_card_records_nothing(tmp_path):
+    from tests.apkg_builder import BASIC, Package
+
+    package = Package(decks={1: "Default"})
+    package.note(1, BASIC, ["Only?", "Yes"], 1)
+    app, toolbox = await _started(tmp_path, package)
+    first = await _call(toolbox, "next_card")
+    second = await _call(toolbox, "next_card")
+    assert (first["attempt"], second["attempt"]) == (1, 2) and first["card"] == second["card"]
+
+    late = await _call(toolbox, "record_exam_result", question="Only?", verdict="correct", card=first["card"],
+                       attempt=first["attempt"])
+    assert "earlier" in late and app._facts.exam_results == []
+
+    await _call(toolbox, "record_exam_result", question="Only?", verdict="correct", card=second["card"],
+                attempt=second["attempt"])
+    assert app._facts.exam_results == [("Only?", "correct", "")]
+
+
+async def test_a_verdict_without_an_attempt_still_grades_the_card(tmp_path):
+    from tests.apkg_builder import BASIC, Package
+
+    package = Package(decks={1: "Default"})
+    package.note(1, BASIC, ["Only?", "Yes"], 1)
+    app, toolbox = await _started(tmp_path, package)
+    card = await _call(toolbox, "next_card")
+
+    await _call(toolbox, "record_exam_result", question="Only?", verdict="correct", card=card["card"])
+
+    assert app._facts.exam_results == [("Only?", "correct", "")]
+
+
+def test_the_exam_prompt_and_tool_specs_cover_lost_pictures_and_attempts():
+    text = get_mode("exam").instructions
+    spec = next(s for s in TOOL_SPECS if s.id == "record_exam_result")
+
+    assert "question_missing_images" in text and "answer_needs_picture" in text and "attempt" in text
+    assert spec.schema["properties"]["attempt"]["type"] == "integer"
+
+
+async def test_a_path_with_mixed_separators_is_a_network_path(tmp_path):
+    _, toolbox = await _exam_session(tmp_path)
+
+    for text in ("/\\host/share/deck.apkg", "\\/host/share/deck.apkg", "//host/share/deck.apkg"):
+        reply = await _call(toolbox, "import_deck", path=text)
+        assert reply["status"] == "error" and "network" in reply["message"], text
+
+
+async def test_a_local_windows_path_is_not_taken_for_a_network_path(tmp_path, monkeypatch):
+    from socra_server import deck_session
+
+    monkeypatch.setattr(deck_session, "_drive_is_remote", lambda root: False)
+    _, toolbox = await _exam_session(tmp_path)
+
+    reply = await _call(toolbox, "import_deck", path="C:\\decks\\deck.apkg")
+
+    assert "network" not in reply["message"]
+
+
+async def test_a_mapped_network_drive_is_refused_before_the_file_is_touched(tmp_path, monkeypatch):
+    from socra_server import deck_session
+
+    seen = []
+    monkeypatch.setattr(deck_session, "_drive_is_remote", lambda root: seen.append(root) or True)
+    monkeypatch.setattr(deck_session, "read_apkg", lambda _: (_ for _ in ()).throw(AssertionError("opened")))
+    _, toolbox = await _exam_session(tmp_path)
+
+    reply = await _call(toolbox, "import_deck", path="Z:\\decks\\deck.apkg")
+
+    assert reply["status"] == "error" and "network" in reply["message"]
+    assert seen[0] == "Z:\\"
+
+
+def test_a_resolved_unc_path_is_a_network_path(monkeypatch):
+    from pathlib import Path
+
+    from socra_server import deck_session
+
+    monkeypatch.setattr(deck_session, "_resolved", lambda source: "\\\\host\\share\\deck.apkg")
+
+    assert deck_session._on_network(Path("deck.apkg"))

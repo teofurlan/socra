@@ -1,5 +1,7 @@
-"""The deck folder on disk: where review state lives and that a re-save keeps it."""
+"""The deck folder on disk: review state, what a card keeps, and how older files load."""
 from __future__ import annotations
+
+import json
 
 import pytest
 
@@ -77,3 +79,25 @@ def test_a_grade_landing_during_a_save_waits_and_is_kept(tmp_path, monkeypatch, 
     assert errors == []
     assert store.load(DECK_ID) is not None
     assert ReviewFile(path).read() == {"1": {"x": 1}, "2": {"x": 2}}
+
+
+def test_the_counts_of_lost_images_survive_a_save_and_a_load(tmp_path):
+    store = DeckStore(tmp_path)
+    card = Card(id="1", deck="A", question="Q", answer="A", question_missing_images=2, answer_missing_images=1)
+
+    store.save(Deck(id=DECK_ID, name="d", cards=(card,)), {})
+
+    assert store.load(DECK_ID).cards == (card,)
+
+
+def test_a_deck_saved_before_lost_images_were_counted_loads_with_zero(tmp_path):
+    folder = tmp_path / DECK_ID
+    folder.mkdir()
+    (folder / "deck.json").write_text(json.dumps({
+        "format": 1, "name": "old", "skipped": 0,
+        "cards": [{"id": "1", "deck": "A", "question": "Q", "answer": "A"}],
+    }), encoding="utf-8")
+
+    card = DeckStore(tmp_path).load(DECK_ID).cards[0]
+
+    assert (card.question_missing_images, card.answer_missing_images) == (0, 0)

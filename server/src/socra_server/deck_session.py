@@ -10,11 +10,12 @@ import dataclasses
 import hashlib
 import json
 import logging
+import os
 import random
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from socra_server.adapters.anki_package import AnkiPackageError, read_apkg
 from socra_server.adapters.deck_store import DeckStore
@@ -29,6 +30,9 @@ MAX_SUBDECKS_LISTED = 60
 MODES = ("review", "cram")
 # "Due tomorrow" counts the cards due within this long from now.
 DUE_SOON = timedelta(days=1)
+# GetDriveTypeW's answer for a drive that is a mounted network share.
+DRIVE_REMOTE = 4
+_NETWORK_REFUSAL = "Socra imports decks from this computer only, not from a network path."
 
 
 def _reply(status: str, **fields: object) -> str:
@@ -37,6 +41,36 @@ def _reply(status: str, **fields: object) -> str:
 
 def _error(message: str) -> str:
     return _reply("error", message=message)
+
+
+def _is_unc(text: str) -> bool:
+    """A UNC path (``\\\\host\\share``), however its separators are mixed: Windows reads ``/`` as ``\\``."""
+    unified = text.replace("/", "\\")
+    return unified.startswith("\\\\") or PureWindowsPath(unified).drive.startswith("\\\\")
+
+
+def _drive_is_remote(root: str) -> bool:
+    """Whether a drive root such as ``Z:\\`` is a mapped network share (Windows only)."""
+    if os.name != "nt":
+        return False
+    import ctypes
+
+    return ctypes.windll.kernel32.GetDriveTypeW(root) == DRIVE_REMOTE
+
+
+def _resolved(source: Path) -> str:
+    return str(source.resolve())
+
+
+def _on_network(source: Path) -> bool:
+    """Whether ``source`` lies on a network share, found without opening the file: a UNC path or a
+    drive that is a mapped share, as written, and then as resolved (a junction or link may lead
+    there). The written path is judged first, so a mapped drive is never resolved."""
+    def remote(text: str) -> bool:
+        drive = PureWindowsPath(text).drive
+        return _is_unc(text) or bool(drive and _drive_is_remote(drive + "\\"))
+
+    return remote(str(source)) or remote(_resolved(source))
 
 
 def _deck_id(path: Path) -> str:
@@ -90,8 +124,8 @@ class DeckSession:
     async def import_deck(self, path: str) -> str:
         text = path.strip().strip('"')
         # Opening a UNC path makes Windows contact that host (and offer the user's credentials).
-        if text.startswith(("\\\\", "//")):
-            return _error("Socra imports decks from this computer only, not from a network path.")
+        if _is_unc(text):
+            return _error(_NETWORK_REFUSAL)
         try:
             source = Path(text).expanduser()
             if source.suffix.lower() != ".apkg":
@@ -110,6 +144,9 @@ class DeckSession:
             return self._import(source)
 
     def _import(self, source: Path) -> str:
+        # A mapped drive looks local; before the file is touched, ask where it really is.
+        if _on_network(source):
+            return _error(_NETWORK_REFUSAL)
         if not source.is_file():
             return _error(f"No file at {source}.")
         if source.stat().st_size > MAX_PACKAGE_BYTES:
@@ -210,6 +247,9 @@ class DeckSession:
         return _reply(
             "card", card=card.id, position=position, total=exam.total, retry=retry,
             remaining=exam.remaining, deck=card.deck, question=card.question, answer=card.answer,
+            attempt=exam.attempt(card.id), answer_needs_picture=not card.answer.strip(),
+            question_missing_images=card.question_missing_images,
+            answer_missing_images=card.answer_missing_images,
             question_images=[f"deck:{exam.deck.id}/{name}" for name in card.question_images],
             answer_images=[f"deck:{exam.deck.id}/{name}" for name in card.answer_images],
         )
@@ -225,8 +265,11 @@ class DeckSession:
             return None
         return self._scheduler.count_due_by(run.card_ids, schedules, self._clock() + DUE_SOON)
 
-    async def grade(self, card_id: str, verdict: str) -> tuple[bool, str]:
-        """Grade a drawn card: (accepted, text for the agent). A refused verdict changes nothing.
+    async def grade(
+        self, card_id: str, verdict: str, *, attempt: int | None = None
+    ) -> tuple[bool, str]:
+        """Grade a drawn card: (accepted, text for the agent). A refused verdict changes nothing
+        and is never scheduled. ``attempt``, when given, must be the ask the card is waiting on.
 
         In review mode the first accepted grade of a card in this exam also reschedules it (and
         the next one, if saving that failed); a re-ask after a saved miss is practice inside the
@@ -235,10 +278,10 @@ class DeckSession:
         if exam is None:
             return False, "No deck exam is running, so the card was not graded."
         card_id = card_id.strip()
-        refusal = exam.refusal(card_id, verdict)
+        refusal = exam.refusal(card_id, verdict, attempt)
         if refusal is not None:
             return False, refusal
-        text = exam.grade(card_id, verdict)
+        text = exam.grade(card_id, verdict, attempt)
         run = self._run
         if run is not None and run.reviews is not None and card_id not in run.scheduled:
             try:

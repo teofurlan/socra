@@ -1,6 +1,7 @@
 """Spaced repetition inside the deck exam: review and cram modes, scheduling and persistence."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 from datetime import datetime, timedelta, timezone
@@ -269,6 +270,35 @@ async def test_a_schedule_that_cannot_be_saved_still_grades_the_card(tmp_path, m
 
     assert accepted and "could not be saved" in text
     assert (await _draw(session))["score"]["correct"] == 1
+
+
+async def test_a_refused_grade_does_not_write_a_schedule(tmp_path):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    await session.start_deck(deck, new_limit=1)
+    card = await _draw(session)
+    again = await _draw(session)  # drawn again without a verdict: now the second ask
+    assert again["card"] == card["card"] and again["attempt"] == 2
+
+    accepted, text = await session.grade(card["card"], "correct", attempt=1)
+
+    assert not accepted and "earlier" in text
+    assert _reviews(session, deck) == {}
+    accepted, _ = await session.grade(card["card"], "correct", attempt=2)
+    assert accepted and list(_reviews(session, deck)) == [card["card"]]
+
+
+async def test_a_card_whose_answer_has_no_text_is_refused_and_not_scheduled(tmp_path):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    await session.start_deck(deck, new_limit=1)
+    card = await _draw(session)
+    session._exam._cards[card["card"]] = dataclasses.replace(session._exam._cards[card["card"]], answer="")
+
+    accepted, text = await session.grade(card["card"], "correct")
+
+    assert not accepted and "no text" in text
+    assert _reviews(session, deck) == {}
 
 
 async def test_start_deck_tool_takes_mode_and_new_limit(tmp_path):
