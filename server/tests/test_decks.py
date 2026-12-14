@@ -172,3 +172,33 @@ def test_a_verdict_without_an_attempt_grades_the_current_ask():
     exam.next()
 
     assert exam.grade(card.id, "correct") == "Graded."
+
+
+def test_the_subdeck_index_is_computed_once_per_deck(monkeypatch):
+    from socra_server.domain import decks
+
+    calls = []
+    real = decks._subdeck_counts
+    monkeypatch.setattr(decks, "_subdeck_counts", lambda cards: calls.append(1) or real(cards))
+    deck = _deck("A::B", "A::C")
+
+    first, second = deck.subdecks(), deck.subdecks()
+
+    assert first == second == [("A", 2), ("A::B", 1), ("A::C", 1)]
+    assert len(calls) == 1
+
+
+def test_an_attempt_number_from_one_exam_is_refused_by_the_next_exam_of_a_session():
+    import itertools
+
+    deck = _deck("A")
+    tickets = itertools.count(1)
+    old = DeckExam(deck, deck.cards, random.Random(0), tickets)
+    held = old.attempt(old.next()[0].id)
+    new = DeckExam(deck, deck.cards, random.Random(0), tickets)
+    current = new.attempt(new.next()[0].id)
+
+    assert current != held
+    assert "earlier" in new.grade("0", "correct", attempt=held)
+    assert new.score()["correct"] == 0
+    assert new.grade("0", "correct", attempt=current) == "Graded."

@@ -280,21 +280,12 @@ def test_a_temp_file_that_cannot_be_removed_does_not_lose_the_import(tmp_path, m
 
 # --- Review findings (#154), second round ---------------------------------------------------------
 
-def _timed(action, limit=1.0):
-    import time
-
-    start = time.perf_counter()
-    result = action()
-    assert time.perf_counter() - start < limit
-    return result
-
-
 def test_unterminated_cloze_markers_are_parsed_in_linear_time(tmp_path):
     package = Package(decks={1: "Default"})
     package.note(1, CLOZE, ["{{c1::" * 2000, ""], 1)
     package.note(2, BASIC, ["Kept?", "Yes"], 1)
 
-    contents = _timed(lambda: read_apkg(write_apkg(package, tmp_path / "cloze.apkg")))
+    contents = read_apkg(write_apkg(package, tmp_path / "cloze.apkg"))
 
     assert [c.question for c in contents.cards] == ["Kept?"]
 
@@ -302,7 +293,7 @@ def test_unterminated_cloze_markers_are_parsed_in_linear_time(tmp_path):
 def test_an_unterminated_section_repeated_many_times_is_parsed_in_linear_time(tmp_path):
     notetype = Notetype(2010, "Open", ["Front", "Back"], [("{{#A}}" * 8000 + "{{Front}}", "{{Back}}")])
 
-    contents = _timed(lambda: _one_type(tmp_path, notetype, ["Q", "A"]))
+    contents = _one_type(tmp_path, notetype, ["Q", "A"])
 
     assert contents.cards == () and contents.skipped == 1
 
@@ -310,7 +301,7 @@ def test_an_unterminated_section_repeated_many_times_is_parsed_in_linear_time(tm
 def test_an_unterminated_replacement_repeated_many_times_is_parsed_in_linear_time(tmp_path):
     notetype = Notetype(2011, "Open tags", ["Front", "Back"], [("{{a" * 16000, "{{Back}}")])
 
-    contents = _timed(lambda: _one_type(tmp_path, notetype, ["Q", "A"]))
+    contents = _one_type(tmp_path, notetype, ["Q", "A"])
 
     assert contents.cards == () and contents.skipped == 1
 
@@ -338,7 +329,7 @@ def test_a_template_repeating_a_huge_field_skips_the_card_before_building_it(tmp
     package.note(1, notetype.id, ["x" * 200_000, "A"], 1)
     package.note(2, notetype.id, ["Small", "A"], 1)
 
-    contents = _timed(lambda: read_apkg(write_apkg(package, tmp_path / "blowup.apkg")), limit=2.0)
+    contents = read_apkg(write_apkg(package, tmp_path / "blowup.apkg"))
 
     assert [c.answer for c in contents.cards] == ["A"] and contents.skipped == 1
 
@@ -424,3 +415,158 @@ def test_an_image_the_import_could_not_recover_is_counted_on_its_card(tmp_path):
     assert lost.question_images == ("m1.png",)
     plain = cards["Plain?"]
     assert (plain.question_missing_images, plain.answer_missing_images) == (0, 0)
+
+
+# --- Review findings (#154), third round -----------------------------------------------------------
+
+class _Counted(str):
+    """A string that adds up how many characters each ``find``/``rfind`` looks through, so a test
+    can bound the scanner's work without a clock."""
+
+    scanned = 0
+
+    def find(self, sub, start=0, end=None):
+        found = super().find(sub, start, end)
+        stop = len(self) if end is None else min(end, len(self))
+        type(self).scanned += (stop if found < 0 else found) - start
+        return found
+
+    def rfind(self, sub, start=0, end=None):
+        found = super().rfind(sub, start, end)
+        stop = len(self) if end is None else min(end, len(self))
+        type(self).scanned += stop - (start if found < 0 else found)
+        return found
+
+
+def _scanned(text, scan):
+    counted = type("Counted", (_Counted,), {"scanned": 0})(text)
+    scan(counted)
+    return type(counted).scanned, len(text)
+
+
+def test_template_markers_that_never_close_are_scanned_in_linear_work():
+    from socra_server.adapters import anki_package
+
+    for template in ("{{a" * 16000, "{{#A}}" * 8000 + "{{Front}}", "}}" * 16000, "{{" * 16000):
+        try:
+            work, size = _scanned(template, anki_package._parse_template)
+        except anki_package._TemplateError:
+            continue
+        assert work <= 3 * size
+
+
+def test_a_nesting_deeper_than_the_limit_is_refused_before_it_is_scanned_further():
+    from socra_server.adapters import anki_package
+
+    template = "{{#A}}" * (anki_package.MAX_SECTION_DEPTH + 1) + "{{#A}}" * 10_000
+    with pytest.raises(anki_package._TemplateError):
+        anki_package._parse_template(template)
+
+
+def test_unterminated_cloze_markers_are_scanned_in_linear_work():
+    from socra_server.adapters import anki_package
+
+    for text in ("{{c1::" * 2000, "{{c1::x}} " * 2000, "{{c" * 5000):
+        work, size = _scanned(text, anki_package._cloze_spans.__wrapped__)
+        assert work <= 3 * size
+
+
+def test_a_template_that_repeats_a_huge_field_stops_filling_at_the_side_limit():
+    from socra_server.adapters import anki_package
+
+    lengths = []
+
+    class Huge(str):
+        def __len__(self):
+            lengths.append(1)
+            return super().__len__()
+
+    value = Huge("x" * 200_000)
+    nodes = anki_package._parse_template("{{Front}}" * 5000)
+    with pytest.raises(anki_package._TooLong):
+        anki_package._fill(nodes, {"Front": value}, 1, answer_side=False)
+
+    assert len(lengths) <= anki_package.MAX_SIDE_CHARS // 200_000 + 1
+
+
+def _media_package(*rows):
+    """Basic cards (question, answer) over the media a.png (100 bytes) and b.png (5 bytes)."""
+    package = Package(decks={1: "Default"})
+    package.media = [("a.png", b"A" * 100), ("b.png", b"B" * 5), ("bad.png", b"X")]
+    for number, (question, answer) in enumerate(rows, 1):
+        package.note(number, BASIC, [question, answer], 1)
+    return package
+
+
+def test_an_image_only_a_dropped_card_shows_is_not_returned(tmp_path):
+    package = _media_package(
+        ('No answer? <img src="a.png">', "<br>"),
+        ('<img src="a.png">', "An answer with no question text"),
+        ('Kept? <img src="b.png">', "Yes"),
+    )
+
+    contents = read_apkg(write_apkg(package, tmp_path / "dropped.apkg"))
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+    assert contents.media == {"m1.png": b"B" * 5}
+
+
+def test_images_of_dropped_cards_do_not_count_toward_the_media_budget(tmp_path, monkeypatch):
+    from socra_server.adapters import anki_package
+
+    monkeypatch.setattr(anki_package, "MAX_MEDIA_TOTAL_BYTES", 10)
+    package = _media_package(
+        ('No answer? <img src="a.png">', "<br>"),
+        ('Kept? <img src="b.png">', "Yes"),
+    )
+
+    contents = read_apkg(write_apkg(package, tmp_path / "budget.apkg"))
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+
+
+def test_images_of_a_card_dropped_after_its_pictures_failed_do_not_count_toward_the_budget(tmp_path, monkeypatch):
+    from socra_server.adapters import anki_package
+
+    monkeypatch.setattr(anki_package, "MAX_MEDIA_TOTAL_BYTES", 10)
+    package = _media_package(
+        ('Big question picture? <img src="a.png">', '<img src="bad.png">'),
+        ('Kept? <img src="b.png">', "Yes"),
+    )
+    path = write_apkg(package, tmp_path / "late.apkg")
+    with zipfile.ZipFile(path) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    members["2"] = b"\x28\xb5\x2f\xfd" + b"not really zstd"
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+
+    contents = read_apkg(path)
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+    assert contents.media == {"m1.png": b"B" * 5}
+
+
+def test_a_deck_name_repeated_on_every_card_counts_toward_the_text_budget(tmp_path, monkeypatch):
+    from socra_server.adapters import anki_package
+
+    monkeypatch.setattr(anki_package, "MAX_TOTAL_TEXT_CHARS", 1_000)
+    package = Package(decks={1: "Default", 2: "Course::" + "s" * 100})
+    for number in range(1, 31):
+        package.note(number, BASIC, [f"Q{number}", "A"], 2)
+
+    with pytest.raises(AnkiPackageError, match="more text"):
+        read_apkg(write_apkg(package, tmp_path / "longname.apkg"))
+
+
+def test_a_deck_path_deeper_than_the_limit_is_cut_to_its_first_levels(tmp_path):
+    from socra_server.adapters import anki_package
+
+    levels = anki_package.MAX_DECK_DEPTH
+    deep = "::".join(f"L{n}" for n in range(levels + 20))
+    package = Package(decks={1: "Default", 2: deep})
+    package.note(1, BASIC, ["Q", "A"], 2)
+
+    card = read_apkg(write_apkg(package, tmp_path / "deep.apkg")).cards[0]
+
+    assert card.deck == "::".join(f"L{n}" for n in range(levels))

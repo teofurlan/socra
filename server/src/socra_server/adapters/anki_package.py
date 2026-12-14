@@ -50,6 +50,9 @@ MAX_SIDE_CHARS = 500_000
 MAX_TOTAL_TEXT_CHARS = 64 * 1024 * 1024
 # Sections nested deeper than this are not a study card's template.
 MAX_SECTION_DEPTH = 32
+# A deck path deeper than this is cut to its first levels, so its cards sit in the deepest deck
+# kept; real collections nest a handful of levels.
+MAX_DECK_DEPTH = 16
 # Reading the collection stops after this long: a hostile file can define endless queries.
 QUERY_SECONDS = 30.0
 # Images a scene may show; never SVG (it can carry script) or anything else.
@@ -114,15 +117,24 @@ def read_apkg(path: Path) -> PackageContents:
             collection = _zstd(_member(package, COLLECTION, MAX_COLLECTION_BYTES), MAX_COLLECTION_BYTES)
             media_names = _media_names(package) if MEDIA in names else []
             cards, skipped, wanted = _read_collection(collection, media_names)
-            media = _read_media(package, wanted, names)
+            # Which images can be read is found first without keeping them, so that a card dropped
+            # for lacking one neither loads its other images nor counts them toward the budget.
+            readable = _readable_media(package, wanted, names)
+            cards, skipped = _without_lost_images(cards, skipped, readable)
+            shown = {name for card in cards for name in (*card.question_images, *card.answer_images)}
+            media = _read_media(package, {i: n for i, n in wanted.items() if n in shown}, names)
     except zipfile.BadZipFile as exc:
         raise AnkiPackageError("The file is not a zip archive, so it is not an .apkg deck.") from exc
-    # Images that could not be read are dropped here, last. A card keeps a count of what it lost,
-    # and one left with nothing to say as its answer is skipped.
+    return PackageContents(cards=tuple(cards), skipped=skipped, media=media)
+
+
+def _without_lost_images(cards: list[Card], skipped: int, readable: set[str]) -> tuple[list[Card], int]:
+    """Images that could not be read are dropped here. A card keeps a count of what it lost, and
+    one left with nothing to say as its answer is skipped."""
     kept: list[Card] = []
     for card in cards:
-        question_images = tuple(name for name in card.question_images if name in media)
-        answer_images = tuple(name for name in card.answer_images if name in media)
+        question_images = tuple(name for name in card.question_images if name in readable)
+        answer_images = tuple(name for name in card.answer_images if name in readable)
         if not card.answer and not answer_images:
             skipped += 1
             continue
@@ -133,7 +145,7 @@ def read_apkg(path: Path) -> PackageContents:
             question_missing_images=card.question_missing_images + len(card.question_images) - len(question_images),
             answer_missing_images=card.answer_missing_images + len(card.answer_images) - len(answer_images),
         ))
-    return PackageContents(cards=tuple(kept), skipped=skipped, media=media)
+    return kept, skipped
 
 
 # ---------------------------------------------------------------------------
@@ -169,19 +181,32 @@ def _media_names(package: zipfile.ZipFile) -> list[str]:
     return names
 
 
+def _image(package: zipfile.ZipFile, index: int, names: set[str]) -> bytes | None:
+    """The bytes of media file ``index``; None when the package lacks it or it cannot be unpacked."""
+    member = str(index)
+    if member not in names:
+        return None
+    data = _member(package, member, MAX_IMAGE_BYTES)
+    if zstd_codec.is_zstd(data):
+        try:
+            data = zstd_codec.decompress(data, MAX_IMAGE_BYTES)
+        except zstd_codec.ZstdError:
+            return None
+    return data
+
+
+def _readable_media(package: zipfile.ZipFile, wanted: dict[int, str], names: set[str]) -> set[str]:
+    """The renamed images that can be read, each unpacked and let go again (one at a time)."""
+    return {renamed for index, renamed in wanted.items() if _image(package, index, names) is not None}
+
+
 def _read_media(package: zipfile.ZipFile, wanted: dict[int, str], names: set[str]) -> dict[str, bytes]:
     media: dict[str, bytes] = {}
     total = 0
     for index, renamed in sorted(wanted.items()):
-        member = str(index)
-        if member not in names:
+        data = _image(package, index, names)
+        if data is None:
             continue
-        data = _member(package, member, MAX_IMAGE_BYTES)
-        if zstd_codec.is_zstd(data):
-            try:
-                data = zstd_codec.decompress(data, MAX_IMAGE_BYTES)
-            except zstd_codec.ZstdError:
-                continue
         total += len(data)
         if total > MAX_MEDIA_TOTAL_BYTES:
             raise AnkiPackageError("The deck's images are larger than Socra accepts.")
@@ -299,7 +324,10 @@ def _notetypes(db: sqlite3.Connection) -> dict[int, _Notetype]:
 
 
 def _cards(db: sqlite3.Connection, media_names: list[str]) -> tuple[list[Card], int, dict[int, str]]:
-    decks = {did: SEPARATOR.join(name.split(FIELD_SEPARATOR)) for did, name in db.execute("SELECT id, name FROM decks")}
+    decks = {
+        did: SEPARATOR.join(name.split(FIELD_SEPARATOR, MAX_DECK_DEPTH)[:MAX_DECK_DEPTH])
+        for did, name in db.execute("SELECT id, name FROM decks")
+    }
     notetypes = _notetypes(db)
     media_index = {name: index for index, name in enumerate(media_names)}
     wanted: dict[int, str] = {}
@@ -323,17 +351,25 @@ def _cards(db: sqlite3.Connection, media_names: list[str]) -> tuple[list[Card], 
             skipped += 1
             continue
         question, answer = (_HtmlText.of(side) for side in sides)
-        question_images, question_lost = _rename(question.images, media_index, wanted)
-        answer_shown, answer_lost = _rename(answer.images, media_index, wanted)
+        found: dict[int, str] = {}
+        question_images, question_lost = _rename(question.images, media_index, found)
+        answer_shown, answer_lost = _rename(answer.images, media_index, found)
         answer_images = tuple(n for n in answer_shown if n not in question_images)
         if not question.text or not (answer.text or answer_images):
             skipped += 1
             continue
-        text_chars += len(question.text) + len(answer.text)
+        deck_name = decks.get(deck_id, "Default")
+        # Everything stored per card counts: the deck path is repeated on each of its cards.
+        text_chars += (
+            len(question.text) + len(answer.text) + len(deck_name)
+            + sum(len(name) for name in question_images + answer_images)
+        )
         if text_chars > MAX_TOTAL_TEXT_CHARS:
             raise AnkiPackageError("The deck has more text than Socra accepts.")
+        # Only a card that is kept asks for its images to be loaded.
+        wanted.update(found)
         cards.append(Card(
-            id=str(card_id), deck=decks.get(deck_id, "Default"), question=question.text,
+            id=str(card_id), deck=deck_name, question=question.text,
             answer=answer.text, question_images=question_images, answer_images=answer_images,
             question_missing_images=question_lost, answer_missing_images=answer_lost,
         ))

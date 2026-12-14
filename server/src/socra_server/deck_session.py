@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
 import json
 import logging
 import os
 import random
+import tempfile
 import threading
 from pathlib import Path, PureWindowsPath
 
@@ -65,6 +67,41 @@ def _on_network(source: Path) -> bool:
     return remote(str(source)) or remote(_resolved(source))
 
 
+class _TooLarge(Exception):
+    """The package outgrew ``MAX_PACKAGE_BYTES`` while it was being copied."""
+
+
+def _copy_private(source: Path, folder: Path) -> Path:
+    """Copy ``source`` into a new private file in ``folder``, the only time the original is opened,
+    and stop at ``MAX_PACKAGE_BYTES``. The copy is what gets hashed and read, so a file that
+    changes (or is swapped) during the import cannot make the two disagree."""
+    folder.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(prefix=".import-", suffix=".tmp", dir=folder)
+    copy = Path(name)
+    try:
+        total = 0
+        with os.fdopen(handle, "wb") as target, source.open("rb") as file:
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                total += len(chunk)
+                if total > MAX_PACKAGE_BYTES:
+                    raise _TooLarge
+                target.write(chunk)
+    except BaseException:
+        _remove(copy)
+        raise
+    return copy
+
+
+def _remove(path: Path) -> None:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        # Windows: an indexer or antivirus may hold it for a moment; the folder is Socra's own.
+        logger.warning("Could not remove the temporary copy %s", path)
+
+
 def _deck_id(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as file:
@@ -78,6 +115,8 @@ class DeckSession:
         self.store = store or DeckStore()
         self._rng = rng or random.Random()
         self._exam: DeckExam | None = None
+        # Tickets for every draw of every exam of this session: an ``attempt`` is never reused.
+        self._tickets = itertools.count(1)
         # One import at a time, so two calls for the same file never write its folder together.
         self._importing = threading.Lock()
 
@@ -113,20 +152,24 @@ class DeckSession:
             return _error(_NETWORK_REFUSAL)
         if not source.is_file():
             return _error(f"No file at {source}.")
-        if source.stat().st_size > MAX_PACKAGE_BYTES:
+        try:
+            copy = _copy_private(source, self.store.root)
+        except _TooLarge:
             return _error("The deck is larger than Socra accepts (512 MB).")
-        deck_id = _deck_id(source)
-        deck = self.store.load(deck_id)
-        status = "already_imported"
-        if deck is None:
-            contents = read_apkg(source)
-            if _deck_id(source) != deck_id:
-                return _error("The file changed while Socra was importing it; import it again.")
-            if not contents.cards:
-                return _error("The deck has no cards Socra can ask.")
-            deck = Deck(id=deck_id, name=source.stem, cards=contents.cards, skipped=contents.skipped)
-            self.store.save(deck, contents.media)
-            status = "imported"
+        try:
+            deck_id = _deck_id(copy)
+            deck = self.store.load(deck_id)
+            status = "already_imported"
+            if deck is None:
+                contents = read_apkg(copy)
+                if not contents.cards:
+                    return _error("The deck has no cards Socra can ask.")
+                deck = Deck(id=deck_id, name=source.stem, cards=contents.cards, skipped=contents.skipped)
+                deck.subdecks()  # built before the deck is stored, then kept on it
+                self.store.save(deck, contents.media)
+                status = "imported"
+        finally:
+            _remove(copy)
         subdecks = deck.subdecks()
         return _reply(
             status, deck=deck.id, name=deck.name, cards=len(deck.cards), skipped=deck.skipped,
@@ -134,15 +177,22 @@ class DeckSession:
             more_subdecks=max(0, len(subdecks) - MAX_SUBDECKS_LISTED),
         )
 
+    def _load(self, deck_id: str) -> Deck | None:
+        """The stored deck with its subdeck index built, off the event loop."""
+        deck = self.store.load(deck_id)
+        if deck is not None:
+            deck.subdecks()
+        return deck
+
     async def start_deck(self, deck_id: str, subdeck: str = "") -> str:
-        deck = await asyncio.to_thread(self.store.load, deck_id.strip())
+        deck = await asyncio.to_thread(self._load, deck_id.strip())
         if deck is None:
             return _error(f"No imported deck {deck_id!r}; call import_deck with the .apkg path first.")
         cards = deck.cards_in(subdeck)
         if cards is None:
             paths = [path for path, _ in deck.subdecks()][:MAX_SUBDECKS_LISTED]
             return _error(f"The deck has no subdeck {subdeck!r}. Its subdecks: {'; '.join(paths)}.")
-        self._exam = DeckExam(deck, cards, self._rng)
+        self._exam = DeckExam(deck, cards, self._rng, self._tickets)
         return _reply("started", deck=deck.id, subdeck=subdeck.strip() or None, cards=len(cards))
 
     async def next_card(self, skip: bool = False) -> str:
