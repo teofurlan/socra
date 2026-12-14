@@ -198,25 +198,52 @@ async def test_a_network_path_is_refused_without_opening_it(tmp_path):
     assert reply["status"] == "error" and "network" in reply["message"]
 
 
-async def test_a_file_replaced_while_importing_is_not_stored_under_the_old_id(tmp_path, monkeypatch):
+async def test_the_source_is_opened_once_and_the_copy_is_what_is_hashed_and_read(tmp_path, monkeypatch):
+    from pathlib import Path
+
     from socra_server import deck_session
 
     path = write_apkg(sample_package(), tmp_path / "Course.apkg")
-    real = deck_session.read_apkg
+    opened, read, opens_before_read = [], [], []
+    real_open, real_read = Path.open, deck_session.read_apkg
 
-    def replaced_midway(source):
-        contents = real(source)
-        source.write_bytes(source.read_bytes() + b"changed")
-        return contents
+    def counting_open(self, *args, **kwargs):
+        if self == path:
+            opened.append(self)
+        return real_open(self, *args, **kwargs)
 
-    monkeypatch.setattr(deck_session, "read_apkg", replaced_midway)
+    def spying_read(source):
+        read.append(source)
+        opens_before_read.append(len(opened))
+        # Swap the original after it was copied: the import must not notice or use it.
+        path.write_bytes(b"something else entirely")
+        return real_read(source)
+
+    monkeypatch.setattr(Path, "open", counting_open)
+    monkeypatch.setattr(deck_session, "read_apkg", spying_read)
     store = DeckStore(tmp_path / "decks")
     _, toolbox = await _exam_session(tmp_path, DeckSession(store, random.Random(0)))
 
     reply = await _call(toolbox, "import_deck", path=str(path))
 
-    assert reply["status"] == "error" and "changed" in reply["message"]
-    assert not any(store.root.glob("*/deck.json"))
+    assert reply["status"] == "imported" and reply["cards"] == 5
+    assert opens_before_read == [1] and len(opened) == 2  # the second is this test's own swap
+    assert read and read[0] != path and not read[0].exists()
+    assert store.load(reply["deck"]) is not None
+
+
+async def test_a_package_over_the_size_limit_is_refused_while_it_is_copied(tmp_path, monkeypatch):
+    from socra_server import deck_session
+
+    path = write_apkg(sample_package(), tmp_path / "Course.apkg")
+    monkeypatch.setattr(deck_session, "MAX_PACKAGE_BYTES", path.stat().st_size - 1)
+    store = DeckStore(tmp_path / "decks")
+    _, toolbox = await _exam_session(tmp_path, DeckSession(store, random.Random(0)))
+
+    reply = await _call(toolbox, "import_deck", path=str(path))
+
+    assert reply["status"] == "error" and "larger" in reply["message"]
+    assert not any(store.root.iterdir())
 
 
 async def test_two_imports_of_one_file_at_once_both_succeed(tmp_path):
@@ -362,3 +389,42 @@ def test_a_resolved_unc_path_is_a_network_path(monkeypatch):
     monkeypatch.setattr(deck_session, "_resolved", lambda source: "\\\\host\\share\\deck.apkg")
 
     assert deck_session._on_network(Path("deck.apkg"))
+
+
+async def test_next_card_never_reuses_an_attempt_across_exams(tmp_path):
+    from tests.apkg_builder import BASIC, Package
+
+    package = Package(decks={1: "Default"})
+    package.note(1, BASIC, ["Only?", "Yes"], 1)
+    path = write_apkg(package, tmp_path / "Deck.apkg")
+    app, toolbox = await _exam_session(tmp_path, DeckSession(DeckStore(tmp_path / "decks"), random.Random(0)))
+    deck = (await _call(toolbox, "import_deck", path=str(path)))["deck"]
+    await _call(toolbox, "start_deck", deck=deck)
+    first = await _call(toolbox, "next_card")
+    await _call(toolbox, "start_deck", deck=deck)
+    second = await _call(toolbox, "next_card")
+
+    assert first["card"] == second["card"] and second["attempt"] != first["attempt"]
+    late = await _call(toolbox, "record_exam_result", question="Only?", verdict="correct", card=first["card"],
+                       attempt=first["attempt"])
+    assert "earlier" in late and app._facts.exam_results == []
+    await _call(toolbox, "record_exam_result", question="Only?", verdict="correct", card=second["card"],
+                attempt=second["attempt"])
+    assert app._facts.exam_results == [("Only?", "correct", "")]
+
+
+async def test_the_subdeck_index_is_built_before_the_deck_is_saved(tmp_path, monkeypatch):
+    from socra_server.domain import decks
+
+    built = []
+    real = decks._subdeck_counts
+    monkeypatch.setattr(decks, "_subdeck_counts", lambda cards: built.append(1) or real(cards))
+    store = DeckStore(tmp_path / "decks")
+    real_save = store.save
+    monkeypatch.setattr(store, "save", lambda deck, media: (built.append("save"), real_save(deck, media)))
+    path = write_apkg(sample_package(), tmp_path / "Course.apkg")
+    _, toolbox = await _exam_session(tmp_path, DeckSession(store, random.Random(0)))
+
+    await _call(toolbox, "import_deck", path=str(path))
+
+    assert built == [1, "save"]

@@ -8,8 +8,10 @@ cards later, so the agent never has to remember the order or the score.
 from __future__ import annotations
 
 import dataclasses
+import functools
+import itertools
 import random
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 SEPARATOR = "::"
 VERDICTS = ("correct", "partial", "incorrect")
@@ -38,6 +40,16 @@ class Card:
     answer_missing_images: int = 0
 
 
+def _subdeck_counts(cards: Sequence[Card]) -> tuple[tuple[str, int], ...]:
+    counts: dict[str, int] = {}
+    for card in cards:
+        parts = card.deck.split(SEPARATOR)
+        for depth in range(1, len(parts) + 1):
+            path = SEPARATOR.join(parts[:depth])
+            counts[path] = counts.get(path, 0) + 1
+    return tuple(sorted(counts.items(), key=lambda item: item[0].casefold()))
+
+
 @dataclasses.dataclass(frozen=True)
 class Deck:
     id: str
@@ -46,15 +58,14 @@ class Deck:
     # Notes the import could not turn into spoken questions (image occlusion, empty cards).
     skipped: int = 0
 
+    @functools.cached_property
+    def _subdeck_index(self) -> tuple[tuple[str, int], ...]:
+        return _subdeck_counts(self.cards)
+
     def subdecks(self) -> list[tuple[str, int]]:
-        """Every deck path with cards in it or below it, with that card count, sorted."""
-        counts: dict[str, int] = {}
-        for card in self.cards:
-            parts = card.deck.split(SEPARATOR)
-            for depth in range(1, len(parts) + 1):
-                path = SEPARATOR.join(parts[:depth])
-                counts[path] = counts.get(path, 0) + 1
-        return sorted(counts.items(), key=lambda item: item[0].casefold())
+        """Every deck path with cards in it or below it, with that card count, sorted. Built on
+        the first call and kept: the import calls it before the deck is saved."""
+        return list(self._subdeck_index)
 
     def cards_in(self, subdeck: str) -> list[Card] | None:
         """The cards of ``subdeck`` and every deck below it; all cards for an empty path;
@@ -72,17 +83,29 @@ class Deck:
 @dataclasses.dataclass
 class _Progress:
     asks: int = 0
+    # The ticket of the current ask (see ``DeckExam``); 0 before the card is drawn.
+    ticket: int = 0
     verdict: str | None = None
 
 
 class DeckExam:
-    """The queue of one exam over a list of cards."""
+    """The queue of one exam over a list of cards.
+
+    Every draw takes a ticket from ``tickets``, which is the ``attempt`` next_card reports. A
+    session passes one counter to all its exams, so a verdict held from an earlier exam never
+    matches a draw of this one."""
 
     def __init__(
-        self, deck: Deck, cards: Sequence[Card], rng: random.Random, order: Sequence[str] | None = None,
+        self,
+        deck: Deck,
+        cards: Sequence[Card],
+        rng: random.Random,
+        tickets: Iterator[int] | None = None,
+        order: Sequence[str] | None = None,
     ) -> None:
         """``order`` lists the card ids in the order to ask them (each card exactly once);
         without it the cards are shuffled with ``rng``."""
+        self._tickets = tickets if tickets is not None else itertools.count(1)
         self.deck = deck
         self._cards = {card.id: card for card in cards}
         self._queue = [card.id for card in cards]
@@ -117,14 +140,15 @@ class DeckExam:
         progress = self._progress[card_id]
         retry = progress.asks > 0
         progress.asks += 1
+        progress.ticket = next(self._tickets)
         if not retry:
             self._first_asks += 1
         self._awaiting.add(card_id)
         return self._cards[card_id], self._first_asks, retry
 
     def attempt(self, card_id: str) -> int:
-        """How many times this card has been asked in this exam: the number of its current ask."""
-        return self._progress[card_id].asks
+        """The ticket of this card's current ask: a number no other draw of the session shares."""
+        return self._progress[card_id].ticket
 
     def refusal(self, card_id: str, verdict: str, attempt: int | None = None) -> str | None:
         """Why a verdict on this card cannot be taken now; None when it can. ``attempt``, when
@@ -140,10 +164,10 @@ class DeckExam:
             )
         if card_id not in self._awaiting:
             return f"Card {card_id} was not drawn or is already graded; call next_card."
-        if attempt is not None and attempt != self._progress[card_id].asks:
+        if attempt is not None and attempt != self._progress[card_id].ticket:
             return (
                 f"That verdict is for an earlier ask of card {card_id}; it was asked again since "
-                f"(now ask {self._progress[card_id].asks}), so nothing was recorded."
+                f"(now attempt {self._progress[card_id].ticket}), so nothing was recorded."
             )
         return None
 

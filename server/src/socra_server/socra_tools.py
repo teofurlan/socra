@@ -151,7 +151,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         RECORD_EXAM_RESULT,
         "Record the verdict on one answer to an exam or check question after grading it. For a "
         "deck card, pass its id as card and the attempt number next_card gave with it: a partial or "
-        "incorrect card is asked again later, and a verdict for an earlier ask is refused.",
+        "incorrect card is asked again later, and a verdict for an earlier draw of the card (this exam "
+        "or a previous one) is refused.",
         {
             "type": "object",
             "properties": {
