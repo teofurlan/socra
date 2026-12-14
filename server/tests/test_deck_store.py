@@ -32,3 +32,48 @@ def test_saving_a_deck_again_keeps_its_review_file(tmp_path):
 
     assert store.reviews_path(DECK_ID).read_text(encoding="utf-8") == '{"1": {"x": 1}}'
     assert store.load(DECK_ID) is not None and (tmp_path / DECK_ID / "media" / "m1.png").exists()
+
+
+@pytest.mark.parametrize("moment", ["before_removal", "after_removal"])
+def test_a_grade_landing_during_a_save_waits_and_is_kept(tmp_path, monkeypatch, moment):
+    import threading
+
+    from socra_server.adapters import deck_store
+    from socra_server.adapters.review_file import ReviewFile
+
+    store = DeckStore(tmp_path)
+    store.save(_deck(), {})
+    path = store.reviews_path(DECK_ID)
+    ReviewFile(path).update("1", {"x": 1})
+    errors: list[BaseException] = []
+
+    def grade():
+        try:
+            ReviewFile(path).update("2", {"x": 2})
+        except BaseException as exc:  # noqa: BLE001 - reported to the test
+            errors.append(exc)
+
+    writer = threading.Thread(target=grade)
+    real_rmtree = deck_store.shutil.rmtree
+    fired = []
+
+    def rmtree(target, *args, **kwargs):
+        if fired:
+            return real_rmtree(target, *args, **kwargs)
+        fired.append(True)
+        if moment == "before_removal":
+            writer.start()
+            writer.join(timeout=0.3)
+        real_rmtree(target, *args, **kwargs)
+        if moment == "after_removal":
+            writer.start()
+            writer.join(timeout=0.3)
+
+    monkeypatch.setattr(deck_store.shutil, "rmtree", rmtree)
+
+    store.save(_deck(), {})
+    writer.join()
+
+    assert errors == []
+    assert store.load(DECK_ID) is not None
+    assert ReviewFile(path).read() == {"1": {"x": 1}, "2": {"x": 2}}

@@ -297,3 +297,188 @@ def test_the_tool_specs_and_the_exam_prompt_describe_review_and_cram():
     assert properties["mode"]["enum"] == ["review", "cram"] and properties["new_limit"]["type"] == "integer"
     assert "nothing_due" in start.description and "due_tomorrow" in draw.description
     assert "nothing_due" in prompt and "cram" in prompt and "due tomorrow" in prompt
+
+
+def _seed(session: DeckSession, deck: str, card_id: str, verdict: str, at: datetime) -> dict:
+    """Store the schedule of one answer given at ``at``, as an earlier session would have."""
+    schedule = session._scheduler.review(None, verdict, at)
+    ReviewFile(session.store.reviews_path(deck)).update(card_id, schedule)
+    return schedule
+
+
+def _ids_in(session: DeckSession, deck: str, subdeck: str) -> list[str]:
+    return [card.id for card in session.store.load(deck).cards_in(subdeck)]
+
+
+def _naive(session: DeckSession) -> dict:
+    schedule = session._scheduler.review(None, "correct", T0)
+    schedule["due"] = schedule["due"].replace("+00:00", "")
+    return schedule
+
+
+async def test_a_naive_due_datetime_counts_as_a_new_card_everywhere(tmp_path):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    (only,) = _ids_in(session, deck, "Course::Security")
+    session.store.reviews_path(deck).write_text(
+        json.dumps({only: _naive(session)}), encoding="utf-8",
+    )
+
+    started = json.loads(await session.start_deck(deck, subdeck="Course::Security"))
+    assert (started["status"], started["due"], started["new"]) == ("started", 0, 1)
+    assert (await _draw(session))["card"] == only
+    await session.grade(only, "correct")
+    assert due_at(_reviews(session, deck)[only]) > T0
+
+    session.store.reviews_path(deck).write_text(
+        json.dumps({only: _naive(session)}), encoding="utf-8",
+    )
+    nothing = json.loads(await session.start_deck(deck, subdeck="Course::Security", new_limit=0))
+    assert (nothing["status"], nothing["new_cards"], nothing["next_due"]) == ("nothing_due", 1, None)
+
+
+async def test_a_malformed_schedule_counts_as_new_when_nothing_is_due(tmp_path):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    ids = _ids_in(session, deck, "Course::Networks")
+    session.store.reviews_path(deck).write_text(
+        json.dumps({ids[0]: {"bogus": 1}, ids[1]: {"due": "not a date"}}), encoding="utf-8",
+    )
+
+    reply = json.loads(await session.start_deck(deck, subdeck="Course::Networks", new_limit=0))
+
+    assert reply["status"] == "nothing_due"
+    assert (reply["cards"], reply["new_cards"], reply["next_due"]) == (len(ids), len(ids), None)
+
+
+async def test_a_failed_save_of_the_first_grade_is_retried_by_a_later_accepted_grade(tmp_path, monkeypatch):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    await session.start_deck(deck, subdeck="Course::Security")
+    card = (await _draw(session))["card"]
+    real_update = ReviewFile.update
+    calls = []
+
+    def flaky(self, card_id, schedule):
+        calls.append(card_id)
+        if len(calls) == 1:
+            raise OSError("disk full")
+        return real_update(self, card_id, schedule)
+
+    monkeypatch.setattr(ReviewFile, "update", flaky)
+
+    accepted, text = await session.grade(card, "incorrect")
+    assert accepted and "could not be saved" in text and _reviews(session, deck) == {}
+    again = await _draw(session)
+    assert again["card"] == card and again["retry"] is True
+    accepted, text = await session.grade(card, "correct")
+
+    assert accepted and "could not be saved" not in text
+    assert calls == [card, card] and set(_reviews(session, deck)) == {card}
+    assert (await _draw(session))["status"] == "finished"
+    assert calls == [card, card]
+
+
+async def test_a_card_whose_schedule_was_saved_is_not_scheduled_again_on_a_retry(tmp_path, monkeypatch):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    await session.start_deck(deck, subdeck="Course::Security")
+    card = (await _draw(session))["card"]
+    real_update = ReviewFile.update
+    calls = []
+    monkeypatch.setattr(ReviewFile, "update", lambda self, c, s: calls.append(c) or real_update(self, c, s))
+
+    await session.grade(card, "incorrect")
+    await _draw(session)
+    await session.grade(card, "correct")
+
+    assert calls == [card]
+
+
+async def test_a_card_requeued_without_a_grade_gets_one_schedule(tmp_path, monkeypatch):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    await session.start_deck(deck, subdeck="Course::Security")
+    card = (await _draw(session))["card"]
+    again = await _draw(session)
+    assert again["card"] == card
+    real_update = ReviewFile.update
+    calls = []
+    monkeypatch.setattr(ReviewFile, "update", lambda self, c, s: calls.append(c) or real_update(self, c, s))
+
+    await session.grade(card, "correct")
+
+    assert calls == [card] and set(_reviews(session, deck)) == {card}
+    assert (await _draw(session))["status"] == "finished"
+
+
+async def test_a_missed_card_is_asked_again_and_is_due_within_the_session(tmp_path):
+    session, clock = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    await session.start_deck(deck, subdeck="Course::Security")
+    card = (await _draw(session))["card"]
+
+    await session.grade(card, "incorrect")
+
+    again = await _draw(session)
+    assert again["status"] == "card" and again["card"] == card and again["retry"] is True
+    assert clock.now < due_at(_reviews(session, deck)[card]) <= clock.now + timedelta(minutes=30)
+
+
+async def test_nothing_due_with_a_zero_new_limit_counts_every_card_as_new(tmp_path):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    size = len(_ids_in(session, deck, "Course::Networks"))
+
+    reply = json.loads(await session.start_deck(deck, subdeck="Course::Networks", new_limit=0))
+
+    assert (reply["status"], reply["cards"], reply["new_cards"], reply["next_due"]) == (
+        "nothing_due", size, size, None,
+    )
+
+
+async def test_a_review_asks_and_counts_only_its_own_subdeck(tmp_path):
+    session, clock = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    (security,) = _ids_in(session, deck, "Course::Security")
+    (networks,) = [c for c in _ids_in(session, deck, "Course::Networks")
+                   if c not in _ids_in(session, deck, "Course::Networks::DNS")]
+    _seed(session, deck, security, "incorrect", T0)
+    _seed(session, deck, networks, "incorrect", T0)
+    clock.now = T0 + timedelta(hours=1)
+
+    started = json.loads(await session.start_deck(deck, subdeck="Course::Networks", new_limit=0))
+    asked = await _answer_all(session, "incorrect")
+    finished = await _draw(session)
+
+    assert (started["due"], started["new"]) == (1, 0)
+    assert set(asked) == {networks}
+    assert finished["due_tomorrow"] == 1  # the Security card is due too, but not in this subdeck
+
+
+async def test_nothing_due_for_a_subdeck_ignores_an_earlier_due_date_elsewhere(tmp_path):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    (security,) = _ids_in(session, deck, "Course::Security")
+    (networks,) = [c for c in _ids_in(session, deck, "Course::Networks")
+                   if c not in _ids_in(session, deck, "Course::Networks::DNS")]
+    elsewhere = _seed(session, deck, security, "incorrect", T0)
+    here = _seed(session, deck, networks, "correct", T0)
+    assert due_at(elsewhere) < due_at(here)
+
+    reply = json.loads(await session.start_deck(deck, subdeck="Course::Networks", new_limit=0))
+
+    assert reply["status"] == "nothing_due"
+    assert datetime.fromisoformat(reply["next_due"]) == due_at(here)
+
+
+async def test_due_tomorrow_counts_every_card_due_within_a_day_including_misses(tmp_path):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    size = len(_ids_in(session, deck, "Course::Networks"))
+    await session.start_deck(deck, subdeck="Course::Networks", new_limit=size)
+
+    await _answer_all(session, "incorrect")
+    finished = await _draw(session)
+
+    assert finished["status"] == "finished" and finished["due_tomorrow"] == size

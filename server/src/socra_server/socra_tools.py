@@ -311,7 +311,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "names of the card's pictures), position of total and whether it is a retry. A card drawn "
         "and not graded comes back at the end; pass skip true to drop it instead (a card you cannot "
         "ask). Returns finished with the score when no card is left; after a review session it also "
-        "gives due_tomorrow, the number of cards due by tomorrow.",
+        "gives due_tomorrow, the number of the subdeck's cards due within the next 24 hours.",
         {
             "type": "object",
             "properties": {

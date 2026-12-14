@@ -121,3 +121,35 @@ def test_summary_counts_cards_due_by_a_time():
     ids = ["a", "b", "c", "new"]
     assert sr.count_due_by(ids, schedules, NOW + timedelta(days=1)) == 2
     assert sr.count_due_by(ids, schedules, NOW + timedelta(days=5)) == 3
+
+
+def _naive_schedule() -> dict:
+    """A well-formed schedule whose ``due`` lost its UTC offset."""
+    schedule = make().review(None, "correct", NOW)
+    schedule["due"] = schedule["due"].replace("+00:00", "")
+    assert "+" not in schedule["due"]
+    return schedule
+
+
+NAIVE = _naive_schedule()
+
+
+def test_a_naive_due_datetime_is_a_malformed_schedule():
+    with pytest.raises(ValueError):
+        make().due_at(NAIVE)
+
+
+def test_a_naive_due_counts_as_new_in_the_queue_and_the_due_count():
+    sr = make()
+    schedules = {"a": NAIVE}
+
+    queue = sr.study_queue(["a"], schedules, NOW, 5)
+
+    assert queue == StudyQueue(due=(), new=("a",))
+    assert sr.count_due_by(["a"], schedules, NOW + timedelta(days=30)) == 0
+
+
+def test_reviewing_a_naive_due_schedule_starts_the_card_over_as_new():
+    sr = make()
+
+    assert sr.review(NAIVE, "correct", NOW) == sr.review(None, "correct", NOW)

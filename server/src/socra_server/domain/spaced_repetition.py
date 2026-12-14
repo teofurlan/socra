@@ -52,12 +52,22 @@ def rating_for(verdict: str) -> Rating:
         raise ValueError(f"Unknown verdict: {verdict!r}") from None
 
 
-def due_at(schedule: Mapping[str, Any]) -> datetime:
-    """When the card is next due. Raises ValueError for a malformed schedule."""
+def _parse_card(schedule: Mapping[str, Any]) -> Card:
+    """The card of a stored schedule. Raises ValueError when it is malformed, a datetime
+    without a UTC offset included (it cannot be compared with the aware clock)."""
     try:
-        return Card.from_dict(dict(schedule)).due  # type: ignore[arg-type]
+        card = Card.from_dict(dict(schedule))  # type: ignore[arg-type]
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise ValueError(f"Malformed schedule: {exc}") from exc
+    for name, when in (("due", card.due), ("last_review", card.last_review)):
+        if when is not None and when.tzinfo is None:
+            raise ValueError(f"Malformed schedule: {name} has no UTC offset")
+    return card
+
+
+def due_at(schedule: Mapping[str, Any]) -> datetime:
+    """When the card is next due. Raises ValueError for a malformed schedule."""
+    return _parse_card(schedule).due
 
 
 class SpacedRepetition:
@@ -92,7 +102,7 @@ class SpacedRepetition:
         due: list[tuple[datetime, str]] = []
         new: list[str] = []
         for card_id in card_ids:
-            when = self._due_or_none(schedules.get(card_id))
+            when = self.due_or_none(schedules.get(card_id))
             if when is None:
                 new.append(card_id)
             elif when <= now:
@@ -112,7 +122,7 @@ class SpacedRepetition:
         """How many scheduled cards are due at or before ``until`` (new cards are not counted)."""
         count = 0
         for card_id in card_ids:
-            when = self._due_or_none(schedules.get(card_id))
+            when = self.due_or_none(schedules.get(card_id))
             if when is not None and when <= until:
                 count += 1
         return count
@@ -122,12 +132,13 @@ class SpacedRepetition:
         if schedule is None:
             return None
         try:
-            return Card.from_dict(dict(schedule))  # type: ignore[arg-type]
-        except (KeyError, TypeError, ValueError, AttributeError):
+            return _parse_card(schedule)
+        except ValueError:
             return None
 
     @staticmethod
-    def _due_or_none(schedule: Mapping[str, Any] | None) -> datetime | None:
+    def due_or_none(schedule: Mapping[str, Any] | None) -> datetime | None:
+        """When the card is due; None for a card with no schedule or a malformed one (a new card)."""
         if schedule is None:
             return None
         try:

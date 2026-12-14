@@ -14,6 +14,7 @@ import shutil
 import uuid
 from pathlib import Path
 
+from socra_server.adapters.review_file import lock_for
 from socra_server.domain.decks import Card, Deck
 
 logger = logging.getLogger(__name__)
@@ -97,13 +98,16 @@ class DeckStore:
                 ],
             }
             (staging / "deck.json").write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
-            if folder.exists():
-                # Saving a deck again must not erase what the user has already learned of it.
-                kept = folder / REVIEWS_FILE
-                if kept.is_file():
-                    shutil.copy2(kept, staging / REVIEWS_FILE)
-                shutil.rmtree(folder)
-            staging.rename(folder)
+            # The same lock as ReviewFile's, so a grade cannot land between copying the review
+            # file and replacing the folder (it would be lost), nor in the gap with no folder.
+            with lock_for(folder / REVIEWS_FILE):
+                if folder.exists():
+                    # Saving a deck again must not erase what the user has already learned of it.
+                    kept = folder / REVIEWS_FILE
+                    if kept.is_file():
+                        shutil.copy2(kept, staging / REVIEWS_FILE)
+                    shutil.rmtree(folder)
+                staging.rename(folder)
         finally:
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)

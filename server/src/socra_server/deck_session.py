@@ -59,6 +59,9 @@ class _Run:
     card_ids: tuple[str, ...]
     # The deck's schedules in review mode; None in cram mode, which never touches them.
     reviews: ReviewFile | None
+    # Cards whose schedule was saved in this run; a re-ask of one is practice, not a review,
+    # while a card whose save failed is scheduled by its next accepted grade.
+    scheduled: set[str] = dataclasses.field(default_factory=set)
 
 
 class DeckSession:
@@ -174,14 +177,15 @@ class DeckSession:
         )
 
     def _nothing_due(self, deck: Deck, scope: str | None, card_ids: tuple[str, ...], schedules: dict) -> str:
+        # The scheduler's own classification: a malformed schedule is a new card here too.
         upcoming = []
+        new_cards = 0
         for card_id in card_ids:
-            if card_id in schedules:
-                try:
-                    upcoming.append(self._scheduler.due_at(schedules[card_id]))
-                except ValueError:
-                    pass
-        new_cards = sum(1 for card_id in card_ids if card_id not in schedules)
+            when = self._scheduler.due_or_none(schedules.get(card_id))
+            if when is None:
+                new_cards += 1
+            else:
+                upcoming.append(when)
         return _reply(
             "nothing_due", deck=deck.id, subdeck=scope, cards=len(card_ids), new_cards=new_cards,
             next_due=min(upcoming).isoformat() if upcoming else None,
@@ -224,8 +228,9 @@ class DeckSession:
     async def grade(self, card_id: str, verdict: str) -> tuple[bool, str]:
         """Grade a drawn card: (accepted, text for the agent). A refused verdict changes nothing.
 
-        In review mode the first accepted grade of a card in this exam also reschedules it; a
-        re-ask after a miss is practice inside the session and leaves the schedule alone."""
+        In review mode the first accepted grade of a card in this exam also reschedules it (and
+        the next one, if saving that failed); a re-ask after a saved miss is practice inside the
+        session and leaves the schedule alone."""
         exam = self._exam
         if exam is None:
             return False, "No deck exam is running, so the card was not graded."
@@ -233,12 +238,12 @@ class DeckSession:
         refusal = exam.refusal(card_id, verdict)
         if refusal is not None:
             return False, refusal
-        first = not exam.was_graded(card_id)
         text = exam.grade(card_id, verdict)
         run = self._run
-        if first and run is not None and run.reviews is not None:
+        if run is not None and run.reviews is not None and card_id not in run.scheduled:
             try:
                 await asyncio.to_thread(self._schedule, run.reviews, card_id, verdict, self._clock())
+                run.scheduled.add(card_id)
             except Exception:
                 logger.exception("Saving the schedule of card %s failed", card_id)
                 text += " The schedule of this card could not be saved."
