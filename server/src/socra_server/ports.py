@@ -1,7 +1,8 @@
 """Port protocols — pure interfaces; no implementation details."""
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -145,4 +146,17 @@ class AgentBackend(Protocol):
 
         ``mode`` and ``toolbox`` are passed only when ``supports_modes`` is true.
         """
+        ...
+
+
+class ReviewScheduler(Protocol):
+    """Turns a graded answer into the card's next schedule (an opaque, JSON-safe dict)."""
+
+    def review(self, schedule: Mapping[str, Any] | None, verdict: str, now: datetime) -> dict[str, Any]:
+        """The schedule after answering at ``now``; ``schedule`` is None for a new card.
+        A malformed schedule starts the card over as new."""
+        ...
+
+    def due_or_none(self, schedule: Mapping[str, Any] | None) -> datetime | None:
+        """When the card is due (timezone-aware UTC); None for a new card (no schedule or a malformed one)."""
         ...

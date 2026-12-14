@@ -41,8 +41,10 @@ class ReviewFile:
     def read(self) -> dict[str, dict[str, Any]]:
         """The stored schedules. A missing or corrupt file reads as empty; a file
         that exists but stays unreadable raises OSError, so nobody mistakes it for
-        an empty one and overwrites it."""
-        return self._load()[0]
+        an empty one and overwrites it. Reads wait for a folder swap in progress (``DeckStore.save``),
+        so they never see the gap in which the file is missing."""
+        with self._lock:
+            return self._load()[0]
 
     def _load(self) -> tuple[dict[str, dict[str, Any]], bool]:
         """The schedules and whether the file exists but is corrupt."""
@@ -50,6 +52,9 @@ class ReviewFile:
             text = _retrying(lambda: self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}, False
+        except UnicodeDecodeError as exc:
+            logger.warning("Ignoring review file %s that is not UTF-8: %s", self.path, exc)
+            return {}, True
         try:
             data = json.loads(text)
         except (ValueError, RecursionError) as exc:

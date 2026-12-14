@@ -14,6 +14,7 @@ import shutil
 import uuid
 from pathlib import Path
 
+from socra_server.adapters.preferences_file import _retrying
 from socra_server.adapters.review_file import lock_for
 from socra_server.domain.decks import Card, Deck
 
@@ -105,13 +106,30 @@ class DeckStore:
             # The same lock as ReviewFile's, so a grade cannot land between copying the review
             # file and replacing the folder (it would be lost), nor in the gap with no folder.
             with lock_for(folder / REVIEWS_FILE):
-                if folder.exists():
-                    # Saving a deck again must not erase what the user has already learned of it.
-                    kept = folder / REVIEWS_FILE
-                    if kept.is_file():
-                        shutil.copy2(kept, staging / REVIEWS_FILE)
-                    shutil.rmtree(folder)
-                staging.rename(folder)
+                self._replace(folder, staging)
         finally:
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)
+
+    def _replace(self, folder: Path, staging: Path) -> None:
+        """Put ``staging`` in the place of ``folder``. The old folder is renamed aside, not deleted,
+        until the new one is in place, and comes back if that fails, so the review schedules it
+        holds are never left only in a staging folder that is about to be removed."""
+        if not folder.exists():
+            _retrying(lambda: staging.rename(folder))
+            return
+        # Saving a deck again must not erase what the user has already learned of it.
+        kept = folder / REVIEWS_FILE
+        if kept.is_file():
+            shutil.copy2(kept, staging / REVIEWS_FILE)
+        backup = self.root / f".{folder.name}.{uuid.uuid4().hex}.old"
+        _retrying(lambda: folder.rename(backup))
+        try:
+            _retrying(lambda: staging.rename(folder))
+        except BaseException:
+            _retrying(lambda: backup.rename(folder))
+            raise
+        try:
+            shutil.rmtree(backup)
+        except OSError:
+            logger.warning("The previous copy of deck %s was left at %s", folder.name, backup, exc_info=True)

@@ -85,28 +85,48 @@ def test_instances_on_one_path_share_a_lock(tmp_path):
 def test_two_instances_on_one_path_do_not_lose_an_update(tmp_path, monkeypatch):
     path = tmp_path / "reviews.json"
     first, second = ReviewFile(path), ReviewFile(path)
-    barrier = threading.Barrier(2, timeout=0.5)
-    real_read = ReviewFile.read
+    first_loading, release_first, second_reached_lock = threading.Event(), threading.Event(), threading.Event()
+    second_loading = threading.Event()
+    real_load = ReviewFile._load
 
-    def slow_read(self):
-        data = real_read(self)
-        try:
-            barrier.wait()  # both readers meet here unless a shared lock keeps one out
-        except threading.BrokenBarrierError:
-            pass
-        return data
+    def load(self):
+        # The start of the critical section of ``update``: who is inside it right now.
+        (first_loading if self is first else second_loading).set()
+        if self is first:
+            assert release_first.wait(timeout=10), "the first writer was never released"
+        return real_load(self)
 
-    monkeypatch.setattr(ReviewFile, "read", slow_read)
+    class Signal:
+        def __init__(self, lock):
+            self._lock = lock
+
+        def __enter__(self):
+            second_reached_lock.set()
+            return self._lock.__enter__()
+
+        def __exit__(self, *exc):
+            return self._lock.__exit__(*exc)
+
+    monkeypatch.setattr(ReviewFile, "_load", load)
+    second._lock = Signal(second._lock)
     threads = [
         threading.Thread(target=first.update, args=("a", {"x": 1})),
         threading.Thread(target=second.update, args=("b", {"x": 2})),
     ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    threads[0].start()
+    assert first_loading.wait(timeout=10)
+    threads[1].start()
+    assert second_reached_lock.wait(timeout=10)
 
-    assert real_read(ReviewFile(path)) == {"a": {"x": 1}, "b": {"x": 2}}
+    # The second writer has asked for the lock the first one holds: it must not get inside.
+    # (A negative check, so it needs a short wait; a working lock never lets the event be set.)
+    assert not second_loading.wait(timeout=0.2)
+    release_first.set()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert second_loading.is_set()
+    assert real_load(ReviewFile(path))[0] == {"a": {"x": 1}, "b": {"x": 2}}
 
 
 @pytest.mark.parametrize("text", ["{not json", "[1, 2]"])
@@ -137,3 +157,50 @@ def test_update_leaves_a_valid_file_in_place(tmp_path):
     rf.update("c2", SCHEDULE)
 
     assert [p.name for p in tmp_path.iterdir()] == ["reviews.json"]
+
+
+def test_read_waits_for_the_lock_held_by_a_folder_swap(tmp_path):
+    path = tmp_path / "reviews.json"
+    ReviewFile(path).update("c1", SCHEDULE)
+    holding, release, started = threading.Event(), threading.Event(), threading.Event()
+    result: list = []
+
+    def swap():
+        with review_file.lock_for(path):
+            path.unlink()  # the gap of DeckStore.save: no file, no folder
+            holding.set()
+            assert release.wait(timeout=10)
+            path.write_text(json.dumps({"c1": SCHEDULE}), encoding="utf-8")
+
+    def read():
+        started.set()
+        result.append(ReviewFile(path).read())
+
+    swapper = threading.Thread(target=swap)
+    swapper.start()
+    assert holding.wait(timeout=10)
+    reader = threading.Thread(target=read)
+    reader.start()
+    assert started.wait(timeout=10)
+    reader.join(timeout=0.2)
+    assert reader.is_alive(), "the read did not wait for the lock"
+    assert result == []
+
+    release.set()
+    swapper.join(timeout=10)
+    reader.join(timeout=10)
+
+    assert result == [{"c1": SCHEDULE}]
+
+
+def test_invalid_utf8_reads_empty_and_update_keeps_it_aside(tmp_path):
+    path = tmp_path / "reviews.json"
+    path.write_bytes(b"\xff\xfe")
+
+    assert ReviewFile(path).read() == {}
+
+    ReviewFile(path).update("c1", SCHEDULE)
+
+    (kept,) = [p for p in tmp_path.iterdir() if p.name.startswith("reviews.json.corrupt-")]
+    assert kept.read_bytes() == b"\xff\xfe"
+    assert ReviewFile(path).read() == {"c1": SCHEDULE}

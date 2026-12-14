@@ -16,12 +16,15 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
+from typing import Any
 
 from socra_server.adapters.anki_package import AnkiPackageError, read_apkg
 from socra_server.adapters.deck_store import DeckStore
+from socra_server.adapters.fsrs_scheduler import FsrsScheduler
 from socra_server.adapters.review_file import ReviewFile
 from socra_server.domain.decks import DEFAULT_NEW_LIMIT, MAX_NEW_LIMIT, Deck, DeckExam
-from socra_server.domain.spaced_repetition import SpacedRepetition
+from socra_server.domain.spaced_repetition import count_due_by, study_queue
+from socra_server.ports import ReviewScheduler
 
 logger = logging.getLogger(__name__)
 
@@ -104,13 +107,13 @@ class DeckSession:
         store: DeckStore | None = None,
         rng: random.Random | None = None,
         clock: Callable[[], datetime] | None = None,
-        scheduler: SpacedRepetition | None = None,
+        scheduler: ReviewScheduler | None = None,
     ) -> None:
         """``clock`` returns the current time as an aware UTC datetime."""
         self.store = store or DeckStore()
         self._rng = rng or random.Random()
         self._clock = clock or _utc_now
-        self._scheduler = scheduler or SpacedRepetition()
+        self._scheduler = scheduler or FsrsScheduler()
         self._exam: DeckExam | None = None
         self._run: _Run | None = None
         # One import at a time, so two calls for the same file never write its folder together.
@@ -199,7 +202,7 @@ class DeckSession:
             return _error(f"The review state of this deck could not be read: {exc.strerror or exc}")
         now = self._clock()
         limit = min(max(new_limit, 0), MAX_NEW_LIMIT)
-        queue = self._scheduler.study_queue(card_ids, schedules, now, limit)
+        queue = study_queue(card_ids, self._due_of(schedules), now, limit)
         order = [*queue.due, *queue.new]
         if not order:
             self._exam = None
@@ -212,6 +215,9 @@ class DeckSession:
             "started", deck=deck.id, subdeck=scope, cards=len(order), mode="review",
             due=len(queue.due), new=len(queue.new),
         )
+
+    def _due_of(self, schedules: dict[str, dict[str, Any]]) -> Callable[[str], datetime | None]:
+        return lambda card_id: self._scheduler.due_or_none(schedules.get(card_id))
 
     def _nothing_due(self, deck: Deck, scope: str | None, card_ids: tuple[str, ...], schedules: dict) -> str:
         # The scheduler's own classification: a malformed schedule is a new card here too.
@@ -260,10 +266,11 @@ class DeckSession:
         assert run.reviews is not None
         try:
             schedules = await asyncio.to_thread(run.reviews.read)
-        except OSError:
+        except Exception:
+            # The count is a courtesy: whatever went wrong reading, the score must still be reported.
             logger.warning("The review state could not be read for the cards due tomorrow", exc_info=True)
             return None
-        return self._scheduler.count_due_by(run.card_ids, schedules, self._clock() + DUE_SOON)
+        return count_due_by(run.card_ids, self._due_of(schedules), self._clock() + DUE_SOON)
 
     async def grade(
         self, card_id: str, verdict: str, *, attempt: int | None = None

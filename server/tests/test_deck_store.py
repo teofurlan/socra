@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import json
+import threading
+from pathlib import Path
 
 import pytest
 
+from socra_server.adapters import deck_store
 from socra_server.adapters.deck_store import DeckStore
+from socra_server.adapters.review_file import ReviewFile
 from socra_server.domain.decks import Card, Deck
 
 DECK_ID = "0123456789abcdef"
@@ -36,46 +40,61 @@ def test_saving_a_deck_again_keeps_its_review_file(tmp_path):
     assert store.load(DECK_ID) is not None and (tmp_path / DECK_ID / "media" / "m1.png").exists()
 
 
+class _AttemptSignal:
+    """A stand-in for a ReviewFile's lock that sets an event when someone reaches for the lock."""
+
+    def __init__(self, lock, attempting: threading.Event) -> None:
+        self._lock, self._attempting = lock, attempting
+
+    def __enter__(self):
+        self._attempting.set()
+        return self._lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self._lock.__exit__(*exc)
+
+
 @pytest.mark.parametrize("moment", ["before_removal", "after_removal"])
 def test_a_grade_landing_during_a_save_waits_and_is_kept(tmp_path, monkeypatch, moment):
-    import threading
-
-    from socra_server.adapters import deck_store
-    from socra_server.adapters.review_file import ReviewFile
-
     store = DeckStore(tmp_path)
     store.save(_deck(), {})
     path = store.reviews_path(DECK_ID)
     ReviewFile(path).update("1", {"x": 1})
     errors: list[BaseException] = []
+    attempting = threading.Event()
+    grader = ReviewFile(path)
+    grader._lock = _AttemptSignal(grader._lock, attempting)
 
     def grade():
         try:
-            ReviewFile(path).update("2", {"x": 2})
+            grader.update("2", {"x": 2})
         except BaseException as exc:  # noqa: BLE001 - reported to the test
             errors.append(exc)
 
     writer = threading.Thread(target=grade)
-    real_rmtree = deck_store.shutil.rmtree
+
+    def land_a_grade():
+        # Runs inside save's critical section: the grade can only reach for the lock and wait.
+        writer.start()
+        assert attempting.wait(timeout=10), "the grade never reached for the lock"
+
+    real_rename = Path.rename
     fired = []
 
-    def rmtree(target, *args, **kwargs):
-        if fired:
-            return real_rmtree(target, *args, **kwargs)
-        fired.append(True)
-        if moment == "before_removal":
-            writer.start()
-            writer.join(timeout=0.3)
-        real_rmtree(target, *args, **kwargs)
-        if moment == "after_removal":
-            writer.start()
-            writer.join(timeout=0.3)
+    def rename(self, target):
+        # Save moves the old folder aside, then moves the staging folder in: the two steps of the swap.
+        step = "before_removal" if self.name == DECK_ID else "after_removal" if self.name.endswith(".tmp") else None
+        if step == moment and not fired:
+            fired.append(True)
+            land_a_grade()
+        return real_rename(self, target)
 
-    monkeypatch.setattr(deck_store.shutil, "rmtree", rmtree)
+    monkeypatch.setattr(Path, "rename", rename)
 
     store.save(_deck(), {})
-    writer.join()
+    writer.join(timeout=10)
 
+    assert fired and not writer.is_alive()
     assert errors == []
     assert store.load(DECK_ID) is not None
     assert ReviewFile(path).read() == {"1": {"x": 1}, "2": {"x": 2}}
@@ -101,3 +120,74 @@ def test_a_deck_saved_before_lost_images_were_counted_loads_with_zero(tmp_path):
     card = DeckStore(tmp_path).load(DECK_ID).cards[0]
 
     assert (card.question_missing_images, card.answer_missing_images) == (0, 0)
+
+
+@pytest.fixture
+def no_retry_delays(monkeypatch):
+    monkeypatch.setattr("socra_server.adapters.preferences_file.RETRY_DELAYS_S", ())
+
+
+def _store_with_reviews(tmp_path) -> tuple[DeckStore, str]:
+    store = DeckStore(tmp_path)
+    store.save(_deck(), {})
+    store.reviews_path(DECK_ID).write_text('{"1": {"x": 1}}', encoding="utf-8")
+    return store, '{"1": {"x": 1}}'
+
+
+def _leftovers(tmp_path) -> list[str]:
+    return sorted(p.name for p in tmp_path.iterdir() if p.name != DECK_ID)
+
+
+def test_a_failed_rename_into_place_keeps_the_old_deck_and_its_reviews(tmp_path, monkeypatch, no_retry_delays):
+    store, reviews = _store_with_reviews(tmp_path)
+    real_rename = Path.rename
+
+    def rename(self, target):
+        if self.name.startswith(f".{DECK_ID}.") and self.name.endswith(".tmp"):
+            raise PermissionError("denied")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+
+    with pytest.raises(PermissionError):
+        store.save(_deck(), {"m1.png": b"png"})
+
+    assert store.reviews_path(DECK_ID).read_text(encoding="utf-8") == reviews
+    assert store.load(DECK_ID) is not None
+    assert _leftovers(tmp_path) == []
+
+
+def test_a_backup_that_cannot_be_removed_does_not_undo_the_save(tmp_path, monkeypatch):
+    store, reviews = _store_with_reviews(tmp_path)
+    real_rmtree = deck_store.shutil.rmtree
+
+    def rmtree(target, *args, **kwargs):
+        if Path(target).name.endswith(".old"):
+            raise PermissionError("denied")
+        return real_rmtree(target, *args, **kwargs)
+
+    monkeypatch.setattr(deck_store.shutil, "rmtree", rmtree)
+
+    store.save(_deck(), {"m1.png": b"png"})
+
+    assert store.reviews_path(DECK_ID).read_text(encoding="utf-8") == reviews
+    assert (tmp_path / DECK_ID / "media" / "m1.png").exists()
+
+
+def test_a_deck_that_cannot_be_moved_aside_is_left_untouched(tmp_path, monkeypatch, no_retry_delays):
+    store, reviews = _store_with_reviews(tmp_path)
+    real_rename = Path.rename
+
+    def rename(self, target):
+        if self.name == DECK_ID:
+            raise PermissionError("denied")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+
+    with pytest.raises(PermissionError):
+        store.save(_deck(), {})
+
+    assert store.reviews_path(DECK_ID).read_text(encoding="utf-8") == reviews
+    assert store.load(DECK_ID) is not None
+    assert _leftovers(tmp_path) == []

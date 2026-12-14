@@ -10,9 +10,9 @@ import pytest
 from fsrs import Scheduler
 
 from socra_server.adapters.deck_store import DeckStore
+from socra_server.adapters.fsrs_scheduler import FsrsScheduler, due_at
 from socra_server.adapters.review_file import ReviewFile
 from socra_server.deck_session import DeckSession
-from socra_server.domain.spaced_repetition import SpacedRepetition, due_at
 from tests.apkg_builder import sample_package, write_apkg
 from tests.test_deck_exam_mode import _call, _exam_session
 
@@ -31,7 +31,7 @@ def _session(tmp_path, clock: Clock | None = None) -> tuple[DeckSession, Clock]:
     clock = clock or Clock()
     session = DeckSession(
         DeckStore(tmp_path / "decks"), random.Random(1), clock=clock,
-        scheduler=SpacedRepetition(Scheduler(enable_fuzzing=False)),
+        scheduler=FsrsScheduler(Scheduler(enable_fuzzing=False)),
     )
     return session, clock
 
@@ -200,6 +200,40 @@ async def test_finishing_a_review_session_reports_the_cards_due_tomorrow(tmp_pat
     await session.start_deck(deck, mode="cram")
     await _answer_all(session)
     assert "due_tomorrow" not in await _draw(session)
+
+
+async def test_a_review_file_of_invalid_utf8_starts_new_and_still_reports_the_score(tmp_path):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    await session.start_deck(deck, new_limit=2)
+    await _answer_all(session)
+    session.store.reviews_path(deck).write_bytes(b"\xff\xfe")
+
+    started = json.loads(await session.start_deck(deck, new_limit=2))
+    assert (started["status"], started["due"], started["new"]) == ("started", 0, 2)
+    reply = json.loads(await session.next_card(skip=True))
+    while reply["status"] == "card":
+        reply = json.loads(await session.next_card(skip=True))
+
+    assert reply["status"] == "finished" and "score" in reply
+
+
+async def test_the_score_survives_an_unreadable_review_state_at_the_end(tmp_path, monkeypatch):
+    session, _ = _session(tmp_path)
+    deck = await _import(session, tmp_path)
+    await session.start_deck(deck, new_limit=1)
+    card = (await _draw(session))["card"]
+    assert (await session.grade(card, "correct"))[0]
+
+    def unreadable(self):
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(ReviewFile, "read", unreadable)
+
+    finished = await _draw(session)
+
+    assert finished["status"] == "finished" and finished["score"]["correct"] == 1
+    assert "due_tomorrow" not in finished
 
 
 async def test_review_state_survives_a_restart_and_a_session_reset(tmp_path):
