@@ -59,6 +59,8 @@ class DeckStore:
                         answer=str(c["answer"]),
                         question_images=tuple(c.get("question_images", ())),
                         answer_images=tuple(c.get("answer_images", ())),
+                        question_missing_images=int(c.get("question_missing_images", 0)),
+                        answer_missing_images=int(c.get("answer_missing_images", 0)),
                     )
                     for c in data["cards"]
                 ),
@@ -87,6 +89,8 @@ class DeckStore:
                     {
                         "id": c.id, "deck": c.deck, "question": c.question, "answer": c.answer,
                         "question_images": list(c.question_images), "answer_images": list(c.answer_images),
+                        "question_missing_images": c.question_missing_images,
+                        "answer_missing_images": c.answer_missing_images,
                     }
                     for c in deck.cards
                 ],

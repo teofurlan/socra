@@ -67,8 +67,11 @@ class SocraToolbox(Protocol):
         """Ask the user to confirm a switch to ``target``; returns text for the agent."""
         ...
 
-    async def record_exam_result(self, question: str, verdict: str, note: str, card: str = "") -> str:
-        """Record a verdict; with ``card`` it also grades that deck card (a miss comes back later)."""
+    async def record_exam_result(
+        self, question: str, verdict: str, note: str, card: str = "", attempt: int | None = None
+    ) -> str:
+        """Record a verdict; with ``card`` it also grades that deck card (a miss comes back later).
+        ``attempt`` is the ask of that card the verdict answers; another one is refused."""
         ...
 
     async def import_deck(self, path: str) -> str:

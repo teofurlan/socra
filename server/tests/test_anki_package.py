@@ -236,6 +236,7 @@ def test_an_oversized_field_skips_its_note(tmp_path):
 
 def test_a_collection_whose_queries_never_end_is_stopped(tmp_path, monkeypatch):
     import sqlite3
+    import types
 
     from socra_server.adapters import anki_package
 
@@ -254,6 +255,11 @@ def test_a_collection_whose_queries_never_end_is_stopped(tmp_path, monkeypatch):
     )
     db.commit()
     db.close()
+
+    # A fake clock that moves a quarter second on every reading: the deadline passes after a few
+    # progress-handler calls whatever the speed of the machine.
+    ticks = iter(range(1, 10_000_000))
+    monkeypatch.setattr(anki_package, "time", types.SimpleNamespace(monotonic=lambda: next(ticks) * 0.25))
     monkeypatch.setattr(anki_package, "QUERY_SECONDS", 0.5)
 
     with pytest.raises(AnkiPackageError, match="too long"):
@@ -270,3 +276,151 @@ def test_a_temp_file_that_cannot_be_removed_does_not_lose_the_import(tmp_path, m
     monkeypatch.setattr(anki_package.os, "unlink", locked)
 
     assert len(read_apkg(path).cards) == 5
+
+
+# --- Review findings (#154), second round ---------------------------------------------------------
+
+def _timed(action, limit=1.0):
+    import time
+
+    start = time.perf_counter()
+    result = action()
+    assert time.perf_counter() - start < limit
+    return result
+
+
+def test_unterminated_cloze_markers_are_parsed_in_linear_time(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.note(1, CLOZE, ["{{c1::" * 2000, ""], 1)
+    package.note(2, BASIC, ["Kept?", "Yes"], 1)
+
+    contents = _timed(lambda: read_apkg(write_apkg(package, tmp_path / "cloze.apkg")))
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+
+
+def test_an_unterminated_section_repeated_many_times_is_parsed_in_linear_time(tmp_path):
+    notetype = Notetype(2010, "Open", ["Front", "Back"], [("{{#A}}" * 8000 + "{{Front}}", "{{Back}}")])
+
+    contents = _timed(lambda: _one_type(tmp_path, notetype, ["Q", "A"]))
+
+    assert contents.cards == () and contents.skipped == 1
+
+
+def test_an_unterminated_replacement_repeated_many_times_is_parsed_in_linear_time(tmp_path):
+    notetype = Notetype(2011, "Open tags", ["Front", "Back"], [("{{a" * 16000, "{{Back}}")])
+
+    contents = _timed(lambda: _one_type(tmp_path, notetype, ["Q", "A"]))
+
+    assert contents.cards == () and contents.skipped == 1
+
+
+def test_a_template_is_parsed_once_however_many_cards_use_it(tmp_path, monkeypatch):
+    from socra_server.adapters import anki_package
+
+    calls = []
+    real = anki_package._parse_template
+    monkeypatch.setattr(anki_package, "_parse_template", lambda text: calls.append(text) or real(text))
+    notetype = Notetype(2012, "Many", ["Front", "Back"], [("{{Front}}", "{{Back}}")])
+    package = Package(decks={1: "Default"}, notetypes=[], custom=[notetype])
+    for number in range(1, 201):
+        package.note(number, notetype.id, [f"Q{number}", f"A{number}"], 1)
+
+    contents = read_apkg(write_apkg(package, tmp_path / "many.apkg"))
+
+    assert len(contents.cards) == 200
+    assert len(calls) == 2
+
+
+def test_a_template_repeating_a_huge_field_skips_the_card_before_building_it(tmp_path):
+    notetype = Notetype(2013, "Blowup", ["Front", "Back"], [("{{Front}}" * 5000, "{{Back}}")])
+    package = Package(decks={1: "Default"}, notetypes=[], custom=[notetype])
+    package.note(1, notetype.id, ["x" * 200_000, "A"], 1)
+    package.note(2, notetype.id, ["Small", "A"], 1)
+
+    contents = _timed(lambda: read_apkg(write_apkg(package, tmp_path / "blowup.apkg")), limit=2.0)
+
+    assert [c.answer for c in contents.cards] == ["A"] and contents.skipped == 1
+
+
+def test_an_import_whose_cards_hold_too_much_text_is_refused(tmp_path, monkeypatch):
+    from socra_server.adapters import anki_package
+
+    monkeypatch.setattr(anki_package, "MAX_TOTAL_TEXT_CHARS", 1_000)
+    package = Package(decks={1: "Default"})
+    for number in range(1, 30):
+        package.note(number, BASIC, [f"Question {number} " + "q" * 50, "a" * 50], 1)
+
+    with pytest.raises(AnkiPackageError, match="more text"):
+        read_apkg(write_apkg(package, tmp_path / "wordy.apkg"))
+
+
+def test_a_deck_of_a_real_size_still_imports_in_full(tmp_path):
+    package = Package(decks={1: "Default"})
+    for number in range(1, 601):
+        package.note(number, BASIC, [f"Question {number}? " + "q" * 300, "<b>a</b> " * 100], 1)
+
+    assert len(read_apkg(write_apkg(package, tmp_path / "big.apkg")).cards) == 600
+
+
+def test_a_type_answer_field_shows_its_value_on_the_answer_side_only(tmp_path):
+    notetype = Notetype(2020, "Typed", ["Front", "Back"],
+                        [("{{Front}}<br>{{type:Back}}", "{{Front}}<hr id=answer>{{type:Back}}")])
+
+    card = _one_type(tmp_path, notetype, ["Capital?", "Paris"]).cards[0]
+
+    assert card.question == "Capital?"
+    assert "Paris" in card.answer
+
+
+def test_a_hint_field_stays_hidden_on_the_answer_side_too(tmp_path):
+    notetype = Notetype(2021, "Hinted answer", ["Front", "Back"], [("{{Front}}", "{{Back}}{{hint:Front}}")])
+
+    assert _one_type(tmp_path, notetype, ["Capital?", "Paris"]).cards[0].answer == "Paris"
+
+
+def test_an_answer_that_is_only_an_image_dropped_by_the_import_is_skipped(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.media = [("evil.svg", b"<svg/>")]
+    package.note(1, BASIC, ["An svg?", '<img src="evil.svg">'], 1)
+    package.note(2, BASIC, ["A missing file?", '<img src="gone.png">'], 1)
+    package.note(3, BASIC, ["Kept?", "Yes"], 1)
+
+    contents = read_apkg(write_apkg(package, tmp_path / "dropped.apkg"))
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+    assert contents.skipped == 2
+
+
+def test_an_answer_whose_only_image_fails_to_decompress_is_skipped(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.media = [("a.png", b"png")]
+    package.note(1, BASIC, ["Broken picture?", '<img src="a.png">'], 1)
+    package.note(2, BASIC, ["Kept?", "Yes"], 1)
+    path = write_apkg(package, tmp_path / "corrupt.apkg")
+    with zipfile.ZipFile(path) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    members["0"] = b"\x28\xb5\x2f\xfd" + b"not really zstd"
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+
+    contents = read_apkg(path)
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+    assert contents.skipped == 1
+
+
+def test_an_image_the_import_could_not_recover_is_counted_on_its_card(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.media = [("evil.svg", b"<svg/>"), ("ok.png", b"png")]
+    package.note(1, BASIC, ['Which? <img src="gone.png"> <img src="ok.png">', 'Text <img src="evil.svg">'], 1)
+    package.note(2, BASIC, ["Plain?", "Yes"], 1)
+
+    cards = _by_question(read_apkg(write_apkg(package, tmp_path / "lost.apkg")))
+
+    lost = cards["Which?"]
+    assert (lost.question_missing_images, lost.answer_missing_images) == (1, 1)
+    assert lost.question_images == ("m1.png",)
+    plain = cards["Plain?"]
+    assert (plain.question_missing_images, plain.answer_missing_images) == (0, 0)

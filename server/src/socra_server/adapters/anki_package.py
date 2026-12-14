@@ -13,6 +13,7 @@ used as paths (images are renamed ``m<index>.<ext>``).
 from __future__ import annotations
 
 import dataclasses
+import functools
 import logging
 import os
 import re
@@ -42,15 +43,22 @@ MAX_CARDS = 50_000
 # the template and cloze patterns away from inputs long enough to make them slow.
 MAX_FIELD_CHARS = 200_000
 MAX_TEMPLATE_CHARS = 50_000
+# One side of a card never grows past this while its template is filled in (a field of the largest
+# size, a few times over); a card that would is skipped before its text is built.
+MAX_SIDE_CHARS = 500_000
+# All the question and answer text of one import; real decks hold a few megabytes.
+MAX_TOTAL_TEXT_CHARS = 64 * 1024 * 1024
+# Sections nested deeper than this are not a study card's template.
+MAX_SECTION_DEPTH = 32
 # Reading the collection stops after this long: a hostile file can define endless queries.
 QUERY_SECONDS = 30.0
 # Images a scene may show; never SVG (it can carry script) or anything else.
 IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "gif", "webp", "bmp"})
 
 FIELD_SEPARATOR = "\x1f"
-_CLOZE = re.compile(r"\{\{c(\d{1,4})::(.*?)(?:::(.*?))?\}\}", re.DOTALL)
-_SECTION = re.compile(r"\{\{([#^])\s*([^}]+?)\s*\}\}(.*?)\{\{/\s*\2\s*\}\}", re.DOTALL)
-_REPLACEMENT = re.compile(r"\{\{([^#^/][^}]*?)\}\}")
+# Templates and cloze fields are scanned by hand (``_parse_template``, ``_cloze_spans``): a regular
+# expression with lazy groups backtracks without bound on a field of unclosed markers.
+_CLOZE_HEAD = re.compile(r"\{\{c(\d{1,4})::")
 _SOUND = re.compile(r"\[sound:[^\]]*\]")
 _KIND_CLOZE = 1
 
@@ -74,6 +82,22 @@ class _Notetype:
     fields: tuple[str, ...]
     # Template ordinal to (question format, answer format).
     templates: dict[int, tuple[str, str]]
+    # Template ordinal to its parsed (question, answer), filled on first use so each template is
+    # parsed once however many cards use it; None for a template that cannot be parsed.
+    _parsed: dict[int, tuple[list, list] | None] = dataclasses.field(
+        default_factory=dict, compare=False, repr=False
+    )
+
+    def compiled(self, ordinal: int) -> tuple[list, list] | None:
+        if ordinal not in self._parsed:
+            question, answer = self.templates[ordinal]
+            try:
+                self._parsed[ordinal] = (
+                    _parse_template(question), _parse_template(answer.replace("{{FrontSide}}", ""))
+                )
+            except _TemplateError:
+                self._parsed[ordinal] = None
+        return self._parsed[ordinal]
 
 
 def read_apkg(path: Path) -> PackageContents:
@@ -93,12 +117,23 @@ def read_apkg(path: Path) -> PackageContents:
             media = _read_media(package, wanted, names)
     except zipfile.BadZipFile as exc:
         raise AnkiPackageError("The file is not a zip archive, so it is not an .apkg deck.") from exc
-    cards = tuple(dataclasses.replace(
-        card,
-        question_images=tuple(name for name in card.question_images if name in media),
-        answer_images=tuple(name for name in card.answer_images if name in media),
-    ) for card in cards)
-    return PackageContents(cards=cards, skipped=skipped, media=media)
+    # Images that could not be read are dropped here, last. A card keeps a count of what it lost,
+    # and one left with nothing to say as its answer is skipped.
+    kept: list[Card] = []
+    for card in cards:
+        question_images = tuple(name for name in card.question_images if name in media)
+        answer_images = tuple(name for name in card.answer_images if name in media)
+        if not card.answer and not answer_images:
+            skipped += 1
+            continue
+        kept.append(dataclasses.replace(
+            card,
+            question_images=question_images,
+            answer_images=answer_images,
+            question_missing_images=card.question_missing_images + len(card.question_images) - len(question_images),
+            answer_missing_images=card.answer_missing_images + len(card.answer_images) - len(answer_images),
+        ))
+    return PackageContents(cards=tuple(kept), skipped=skipped, media=media)
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +305,7 @@ def _cards(db: sqlite3.Connection, media_names: list[str]) -> tuple[list[Card], 
     wanted: dict[int, str] = {}
     cards: list[Card] = []
     skipped = 0
+    text_chars = 0
     rows = db.execute(
         "SELECT c.id, CASE WHEN c.odid != 0 THEN c.odid ELSE c.did END, c.ord, n.mid, n.flds "
         "FROM cards c JOIN notes n ON n.id = c.nid ORDER BY c.id"
@@ -287,20 +323,30 @@ def _cards(db: sqlite3.Connection, media_names: list[str]) -> tuple[list[Card], 
             skipped += 1
             continue
         question, answer = (_HtmlText.of(side) for side in sides)
-        if not question.text or not (answer.text or answer.images):
+        question_images, question_lost = _rename(question.images, media_index, wanted)
+        answer_shown, answer_lost = _rename(answer.images, media_index, wanted)
+        answer_images = tuple(n for n in answer_shown if n not in question_images)
+        if not question.text or not (answer.text or answer_images):
             skipped += 1
             continue
-        question_images = _rename(question.images, media_index, wanted)
-        answer_images = tuple(n for n in _rename(answer.images, media_index, wanted) if n not in question_images)
+        text_chars += len(question.text) + len(answer.text)
+        if text_chars > MAX_TOTAL_TEXT_CHARS:
+            raise AnkiPackageError("The deck has more text than Socra accepts.")
         cards.append(Card(
             id=str(card_id), deck=decks.get(deck_id, "Default"), question=question.text,
             answer=answer.text, question_images=question_images, answer_images=answer_images,
+            question_missing_images=question_lost, answer_missing_images=answer_lost,
         ))
     return cards, skipped, wanted
 
 
-def _rename(images: list[str], media_index: dict[str, int], wanted: dict[int, str]) -> tuple[str, ...]:
+def _rename(
+    images: list[str], media_index: dict[str, int], wanted: dict[int, str]
+) -> tuple[tuple[str, ...], int]:
+    """The renamed images a side shows, and how many distinct ones could not be used (unknown to
+    the package, or not a supported image type)."""
     renamed: list[str] = []
+    lost: set[str] = set()
     for name in images:
         index = media_index.get(name)
         if index is None:
@@ -309,16 +355,97 @@ def _rename(images: list[str], media_index: dict[str, int], wanted: dict[int, st
             index = media_index.get(name)
         extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
         if index is None or extension not in IMAGE_EXTENSIONS:
+            lost.add(name)
             continue
         wanted[index] = f"m{index}.{extension}"
         if wanted[index] not in renamed:
             renamed.append(wanted[index])
-    return tuple(renamed)
+    return tuple(renamed), len(lost)
 
 
 # ---------------------------------------------------------------------------
 # Templates
 # ---------------------------------------------------------------------------
+
+class _TemplateError(ValueError):
+    """A template that is not a study card's (sections nested absurdly deep)."""
+
+
+class _TooLong(Exception):
+    """One side of a card outgrew ``MAX_SIDE_CHARS`` while its template was filled in."""
+
+
+# A parsed template is a list of nodes: ("text", str), ("field", filters, name) and
+# ("section", shown_when_filled, name, nodes).
+_Node = tuple
+
+
+def _parse_template(template: str) -> list[_Node]:
+    """The nodes of a template in one pass: every ``}}`` is looked up once, so a template of
+    unclosed markers costs time in proportion to its length. A marker that does not pair up
+    (a stray ``{{/x}}``, a section never closed) stays as literal text."""
+    root: list[_Node] = []
+    # Open sections: [name, shown_when_filled, nodes so far, the opening tag as written].
+    stack: list[list] = []
+    open_names: dict[str, int] = {}
+
+    def emit(node: _Node) -> None:
+        (stack[-1][2] if stack else root).append(node)
+
+    def emit_text(text: str) -> None:
+        if text:
+            emit(("text", text))
+
+    def unwind(until: str | None) -> None:
+        """Close open sections down to the one named ``until``; the others become literal text."""
+        while stack:
+            name, positive, nodes, opening = stack.pop()
+            open_names[name] -= 1
+            parent = stack[-1][2] if stack else root
+            if name == until:
+                parent.append(("section", positive, name, nodes))
+                return
+            parent.append(("text", opening))
+            parent.extend(nodes)
+
+    pos = 0
+    while True:
+        end = template.find("}}", pos)
+        if end < 0:
+            break
+        # The innermost "{{" before this "}}": whatever lies between pos and it is plain text.
+        start = template.rfind("{{", pos, end)
+        if start < 0:
+            emit_text(template[pos:end + 2])
+            pos = end + 2
+            continue
+        emit_text(template[pos:start])
+        pos = end + 2
+        content = template[start + 2:end]
+        tag = template[start:pos]
+        kind, rest = content[:1], content[1:].strip()
+        if not content or "}" in content:
+            emit_text(tag)
+        elif kind in ("#", "^"):
+            if not rest:
+                emit_text(tag)
+                continue
+            if len(stack) >= MAX_SECTION_DEPTH:
+                raise _TemplateError("sections nested too deep")
+            stack.append([rest, kind == "#", [], tag])
+            open_names[rest] = open_names.get(rest, 0) + 1
+        elif kind == "/":
+            if rest and open_names.get(rest):
+                unwind(rest)
+            else:
+                emit_text(tag)
+        else:
+            filters, _, name = content.strip().rpartition(":")
+            emit(("field", tuple(filters.split(":")) if filters else (), name.strip()))
+    emit_text(template[pos:])
+    unwind(None)
+    return root
+
 
 def _render(notetype: _Notetype | None, values: list[str], ord_: int) -> tuple[str, str] | None:
     """The question and answer HTML of one card; None when it has nothing to ask."""
@@ -327,20 +454,26 @@ def _render(notetype: _Notetype | None, values: list[str], ord_: int) -> tuple[s
     if notetype is None or template_ord not in notetype.templates or len(notetype.fields) != len(values):
         return _render_without_template(values, ord_)
     fields = dict(zip(notetype.fields, values))
-    question_format, answer_format = notetype.templates[template_ord]
     number = ord_ + 1
-    if notetype.cloze and not any(int(m.group(1)) == number for v in values for m in _CLOZE.finditer(v)):
+    if notetype.cloze and not any(n == number for v in values for _, _, n, _, _ in _cloze_spans(v)):
         return None
-    question = _fill(question_format, fields, number, answer_side=False)
-    answer = _fill(answer_format.replace("{{FrontSide}}", ""), fields, number, answer_side=True)
-    return question, answer
+    compiled = notetype.compiled(template_ord)
+    if compiled is None:
+        return None
+    try:
+        return (
+            _fill(compiled[0], fields, number, answer_side=False),
+            _fill(compiled[1], fields, number, answer_side=True),
+        )
+    except _TooLong:
+        return None
 
 
 def _render_without_template(values: list[str], ord_: int) -> tuple[str, str] | None:
     """A note whose note type is missing: the first field asks, the others answer."""
-    if any(_CLOZE.search(value) for value in values):
+    if any(_cloze_spans(value) for value in values):
         number = ord_ + 1
-        if not any(int(m.group(1)) == number for m in _CLOZE.finditer(values[0])):
+        if not any(n == number for _, _, n, _, _ in _cloze_spans(values[0])):
             return None
         return _cloze(values[0], number, False), "<br>".join([_cloze(values[0], number, True), *values[1:]])
     if ord_ != 0:
@@ -348,42 +481,83 @@ def _render_without_template(values: list[str], ord_: int) -> tuple[str, str] | 
     return values[0], "<br>".join(values[1:])
 
 
-def _fill(template: str, fields: dict[str, str], number: int, answer_side: bool) -> str:
+def _fill(nodes: list[_Node], fields: dict[str, str], number: int, answer_side: bool) -> str:
+    """One side of a card. The output is measured piece by piece and the fill stops at
+    ``MAX_SIDE_CHARS``, so a template repeating a huge field never builds its text."""
+    parts: list[str] = []
+    room = MAX_SIDE_CHARS
+    filled: dict[str, bool] = {}
+
     def has(name: str) -> bool:
-        return bool(_HtmlText.of(fields.get(name.strip(), "")).text or "<img" in fields.get(name.strip(), ""))
+        if name not in filled:
+            value = fields.get(name, "")
+            filled[name] = bool(_HtmlText.of(value).text or "<img" in value)
+        return filled[name]
 
-    previous = None
-    while previous != template:
-        previous = template
-        template = _SECTION.sub(
-            lambda m: m.group(3) if has(m.group(2)) == (m.group(1) == "#") else "", template
-        )
-
-    def replace(match: re.Match[str]) -> str:
-        filters, _, name = match.group(1).strip().rpartition(":")
-        value = fields.get(name.strip(), "")
-        if "cloze" in filters.split(":"):
+    def value_of(filters: tuple[str, ...], name: str) -> str:
+        value = fields.get(name, "")
+        if "cloze" in filters:
             return _cloze(value, number, answer_side)
-        # hint: is a collapsed reveal in Anki and type: an input box: neither is part of the question.
-        if {"type", "hint"} & set(filters.split(":")):
+        # hint: is a collapsed reveal in Anki and neither it nor type: (an input box) is part of
+        # the question; on the answer side type: shows what was to be typed.
+        if "hint" in filters or ("type" in filters and not answer_side):
             return ""
         return value
 
-    return _REPLACEMENT.sub(replace, template)
+    def walk(items: list[_Node]) -> None:
+        nonlocal room
+        for node in items:
+            if node[0] == "section":
+                if has(node[2]) == node[1]:
+                    walk(node[3])
+                continue
+            text = node[1] if node[0] == "text" else value_of(node[1], node[2])
+            room -= len(text)
+            if room < 0:
+                raise _TooLong
+            parts.append(text)
+
+    walk(nodes)
+    return "".join(parts)
+
+
+@functools.lru_cache(maxsize=16)
+def _cloze_spans(text: str) -> tuple[tuple[int, int, int, str, str], ...]:
+    """Each ``{{cN::text::hint}}`` of a field as (start, end, N, text, hint). One pass, each
+    ``}}`` looked up once; an unclosed marker (and any after it) is plain text. Nested clozes end
+    at the first ``}}``, which leaves markup behind that the card is skipped for."""
+    spans = []
+    pos = 0
+    while True:
+        start = text.find("{{c", pos)
+        if start < 0:
+            break
+        head = _CLOZE_HEAD.match(text, start)
+        if head is None:
+            pos = start + 3
+            continue
+        end = text.find("}}", head.end())
+        if end < 0:
+            break
+        body, separator, hint = text[head.end():end].partition("::")
+        spans.append((start, end + 2, int(head.group(1)), body, hint if separator else ""))
+        pos = end + 2
+    return tuple(spans)
 
 
 def _cloze(text: str, number: int, answer_side: bool) -> str:
     """The question hides cloze ``number`` as [...] (or its hint); the answer gives what it hid."""
+    spans = _cloze_spans(text)
     if answer_side:
-        hidden = [m.group(2) for m in _CLOZE.finditer(text) if int(m.group(1)) == number]
-        return "; ".join(hidden)
-
-    def replace(match: re.Match[str]) -> str:
-        if int(match.group(1)) != number:
-            return match.group(2)
-        return f"[{match.group(3)}]" if match.group(3) else "[...]"
-
-    return _CLOZE.sub(replace, text)
+        return "; ".join(body for _, _, n, body, _ in spans if n == number)
+    parts: list[str] = []
+    pos = 0
+    for start, end, n, body, hint in spans:
+        parts.append(text[pos:start])
+        parts.append(body if n != number else (f"[{hint}]" if hint else "[...]"))
+        pos = end
+    parts.append(text[pos:])
+    return "".join(parts)
 
 
 # ---------------------------------------------------------------------------

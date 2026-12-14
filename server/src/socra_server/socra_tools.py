@@ -55,7 +55,14 @@ async def _record_exam_result(toolbox: SocraToolbox, args: dict[str, Any]) -> st
     question, note = str(args.get("question", "")), str(args.get("note", ""))
     card = str(args.get("card") or "").strip()
     if card:
-        return await toolbox.record_exam_result(question, verdict, note, card=card)
+        attempt = args.get("attempt")
+        if attempt is None or attempt == "":
+            return await toolbox.record_exam_result(question, verdict, note, card=card)
+        try:
+            number = int(attempt)
+        except (TypeError, ValueError):
+            return "The attempt must be the whole number next_card gave; nothing was recorded."
+        return await toolbox.record_exam_result(question, verdict, note, card=card, attempt=number)
     return await toolbox.record_exam_result(question, verdict, note)
 
 
@@ -135,7 +142,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         RECORD_EXAM_RESULT,
         "Record the verdict on one answer to an exam or check question after grading it. For a "
-        "deck card, pass its id as card: a partial or incorrect card is asked again later.",
+        "deck card, pass its id as card and the attempt number next_card gave with it: a partial or "
+        "incorrect card is asked again later, and a verdict for an earlier ask is refused.",
         {
             "type": "object",
             "properties": {
@@ -143,6 +151,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 "verdict": {"type": "string", "enum": list(VERDICTS)},
                 "note": {"type": "string"},
                 "card": {"type": "string", "description": "Id of the deck card graded, from next_card"},
+                "attempt": {"type": "integer", "description": "The attempt of that card, from next_card"},
             },
             "required": ["question", "verdict"],
         },
@@ -291,7 +300,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         NEXT_CARD,
         "Draws the next card of the deck exam: card id, question, answer (only for grading; never "
         "say it before the user answers), question_images and answer_images (deck:<id>/<file> "
-        "names of the card's pictures), position of total and whether it is a retry. A card drawn "
+        "names of the card's pictures), question_missing_images and answer_missing_images (pictures "
+        "the import could not recover), answer_needs_picture (the answer has no text, so it cannot "
+        "be graded), attempt (pass it to record_exam_result), position of total and whether it is "
+        "a retry. A card drawn "
         "and not graded comes back at the end; pass skip true to drop it instead (a card you cannot "
         "ask). Returns finished with the score when no card is left.",
         {
@@ -327,13 +339,15 @@ class CallbackToolbox:
     async def switch_mode(self, target: str) -> str:
         return await self.switch(target)
 
-    async def record_exam_result(self, question: str, verdict: str, note: str, card: str = "") -> str:
+    async def record_exam_result(
+        self, question: str, verdict: str, note: str, card: str = "", attempt: int | None = None
+    ) -> str:
         if not card:
             return await self.record(question, verdict, note)
         if self.decks is None:
             return f"{await self.record(question, verdict, note)} {_NO_DECKS}"
         # Grade first: a card that was not drawn, or was graded already, records nothing.
-        accepted, graded = self.decks.grade(card, verdict)
+        accepted, graded = self.decks.grade(card, verdict, attempt=attempt)
         if not accepted:
             return graded
         return f"{await self.record(question, verdict, note)} {graded}"

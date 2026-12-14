@@ -79,8 +79,12 @@ _DECK_EXAM = (
     "without changing its meaning; never reveal or hint at the card's answer before the user "
     "answers. Grade the spoken answer against the card's answer, say briefly whether it was "
     "right and, when it was not, what the answer is, and call record_exam_result with the card "
-    "id. Socra cannot show card pictures yet: when a question only makes sense with its "
-    "question_images, say so in one sentence and call next_card with skip true. "
+    "id and its attempt number. Socra cannot show card pictures yet: when a question only makes "
+    "sense with its question_images, or question_missing_images is above zero (a picture the "
+    "import could not recover), say so in one sentence and call next_card with skip true. When "
+    "answer_needs_picture is true the card has no text answer to grade against: skip it the same "
+    "way, until pictures can be shown. When answer_missing_images is above zero, grade only on "
+    "the answer's text. "
     "Stop when next_card returns finished and say the score in one sentence. "
 )
 

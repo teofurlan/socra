@@ -29,6 +29,10 @@ class Card:
     # Media file names of the deck (``m3.png``) each side shows; an answer lists only its own.
     question_images: tuple[str, ...] = ()
     answer_images: tuple[str, ...] = ()
+    # Pictures a side referenced that the import could not recover (missing, unsupported or
+    # unreadable): a card with a lost question picture is not a text-only card.
+    question_missing_images: int = 0
+    answer_missing_images: int = 0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -106,19 +110,34 @@ class DeckExam:
         self._awaiting.add(card_id)
         return self._cards[card_id], self._first_asks, retry
 
-    def refusal(self, card_id: str, verdict: str) -> str | None:
-        """Why a verdict on this card cannot be taken now; None when it can."""
+    def attempt(self, card_id: str) -> int:
+        """How many times this card has been asked in this exam: the number of its current ask."""
+        return self._progress[card_id].asks
+
+    def refusal(self, card_id: str, verdict: str, attempt: int | None = None) -> str | None:
+        """Why a verdict on this card cannot be taken now; None when it can. ``attempt``, when
+        given, is the ask the verdict answers (the ``attempt`` next_card reported)."""
         if verdict not in VERDICTS:
             return "The verdict must be one of: correct, partial or incorrect."
         if card_id not in self._cards:
             return f"Card {card_id} is not in this exam."
+        if not self._cards[card_id].answer.strip():
+            return (
+                f"Card {card_id} has no text answer to grade against (its answer is a picture); "
+                "it was not graded. Call next_card with skip true."
+            )
         if card_id not in self._awaiting:
             return f"Card {card_id} was not drawn or is already graded; call next_card."
+        if attempt is not None and attempt != self._progress[card_id].asks:
+            return (
+                f"That verdict is for an earlier ask of card {card_id}; it was asked again since "
+                f"(now ask {self._progress[card_id].asks}), so nothing was recorded."
+            )
         return None
 
-    def grade(self, card_id: str, verdict: str) -> str:
+    def grade(self, card_id: str, verdict: str, attempt: int | None = None) -> str:
         """Record the verdict on a drawn card; a miss puts it back later. Returns text for the agent."""
-        refusal = self.refusal(card_id, verdict)
+        refusal = self.refusal(card_id, verdict, attempt)
         if refusal is not None:
             return refusal
         self._awaiting.discard(card_id)
