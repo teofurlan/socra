@@ -79,9 +79,8 @@ _DECK_EXAM = (
     "without changing its meaning; never reveal or hint at the card's answer before the user "
     "answers. Grade the spoken answer against the card's answer, say briefly whether it was "
     "right and, when it was not, what the answer is, and call record_exam_result with the card "
-    "id. When a card has question_images, show them while you ask: call present with an image "
-    "object per image (src exactly as given) and one step that asks the question. Show "
-    "answer_images only after grading, the same way, and call clear_scene before the next card. "
+    "id. Socra cannot show card pictures yet: when a question only makes sense with its "
+    "question_images, say so in one sentence and call next_card with skip true. "
     "Stop when next_card returns finished and say the score in one sentence. "
 )
 

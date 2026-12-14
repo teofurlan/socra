@@ -101,6 +101,8 @@ class Package:
     cards: list[tuple[int, int, int, int, int]] = dataclasses.field(default_factory=list)
     media: list[tuple[str, bytes]] = dataclasses.field(default_factory=list)
     notetypes: list[int] = dataclasses.field(default_factory=lambda: list(NOTETYPES))
+    # Note types a test defines itself, stored beside the stock ones.
+    custom: list[Notetype] = dataclasses.field(default_factory=list)
 
     def note(self, note_id: int, notetype: int, fields: list[str], deck: int, cards: int = 1) -> None:
         self.notes.append((note_id, notetype, fields))
@@ -116,8 +118,8 @@ def collection_bytes(package: Package, folder: Path) -> bytes:
     db.execute("INSERT INTO col VALUES (1, 0, 0, 0, 18, 0, 0, 0, '', '', '', '', '')")
     for deck_id, name in package.decks.items():
         db.execute("INSERT INTO decks VALUES (?, ?, 0, 0, x'', x'')", (deck_id, name.replace("::", "\x1f")))
-    for ntid in package.notetypes:
-        notetype = NOTETYPES[ntid]
+    for notetype in [NOTETYPES[ntid] for ntid in package.notetypes] + package.custom:
+        ntid = notetype.id
         config = _field(1, 1) if notetype.cloze else b""
         db.execute("INSERT INTO notetypes VALUES (?, ?, 0, 0, ?)", (ntid, notetype.name, config))
         for ordinal, name in enumerate(notetype.fields):

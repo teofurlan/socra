@@ -13,17 +13,22 @@ used as paths (images are renamed ``m<index>.<ext>``).
 from __future__ import annotations
 
 import dataclasses
+import logging
 import os
 import re
 import sqlite3
 import tempfile
+import time
 import zipfile
 from collections.abc import Iterator
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
 
 from socra_server.adapters import zstd_codec
 from socra_server.domain.decks import SEPARATOR, Card
+
+logger = logging.getLogger(__name__)
 
 COLLECTION = "collection.anki21b"
 LEGACY_COLLECTIONS = ("collection.anki21", "collection.anki2")
@@ -33,11 +38,17 @@ MAX_MEDIA_MAP_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_MEDIA_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_CARDS = 50_000
+# A field or template longer than this is not a study card; its note is skipped, which also keeps
+# the template and cloze patterns away from inputs long enough to make them slow.
+MAX_FIELD_CHARS = 200_000
+MAX_TEMPLATE_CHARS = 50_000
+# Reading the collection stops after this long: a hostile file can define endless queries.
+QUERY_SECONDS = 30.0
 # Images a scene may show; never SVG (it can carry script) or anything else.
 IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "gif", "webp", "bmp"})
 
 FIELD_SEPARATOR = "\x1f"
-_CLOZE = re.compile(r"\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}", re.DOTALL)
+_CLOZE = re.compile(r"\{\{c(\d{1,4})::(.*?)(?:::(.*?))?\}\}", re.DOTALL)
 _SECTION = re.compile(r"\{\{([#^])\s*([^}]+?)\s*\}\}(.*?)\{\{/\s*\2\s*\}\}", re.DOTALL)
 _REPLACEMENT = re.compile(r"\{\{([^#^/][^}]*?)\}\}")
 _SOUND = re.compile(r"\[sound:[^\]]*\]")
@@ -203,17 +214,26 @@ def _read_collection(data: bytes, media_names: list[str]) -> tuple[list[Card], i
         with os.fdopen(handle, "wb") as file:
             file.write(data)
         db = sqlite3.connect(f"{Path(temp).as_uri()}?mode=ro", uri=True)
+        deadline = time.monotonic() + QUERY_SECONDS
         try:
             # Several schema-18 tables sort names with Anki's own collation; without it SQLite
             # refuses to query them ("no query solution").
             db.create_collation("unicase", _unicase)
+            db.execute("PRAGMA trusted_schema = OFF")
+            db.set_progress_handler(lambda: int(time.monotonic() > deadline), 10_000)
             return _cards(db, media_names)
         except sqlite3.DatabaseError as exc:
+            if time.monotonic() > deadline:
+                raise AnkiPackageError("Reading the deck's collection took too long.") from exc
             raise AnkiPackageError(f"The deck's collection could not be read: {exc}") from exc
         finally:
             db.close()
     finally:
-        os.unlink(temp)
+        try:
+            os.unlink(temp)
+        except OSError:
+            # Windows: an indexer or antivirus may hold it for a moment; the import is complete.
+            logger.warning("Could not remove the temporary collection %s", temp)
 
 
 def _notetypes(db: sqlite3.Connection) -> dict[int, _Notetype]:
@@ -226,7 +246,10 @@ def _notetypes(db: sqlite3.Connection) -> dict[int, _Notetype]:
     for ntid, ord_, config in db.execute("SELECT ntid, ord, config FROM templates"):
         question = _protobuf_value(config or b"", 1, b"")
         answer = _protobuf_value(config or b"", 2, b"")
-        if isinstance(question, bytes) and isinstance(answer, bytes):
+        if (
+            isinstance(question, bytes) and isinstance(answer, bytes)
+            and len(question) + len(answer) <= MAX_TEMPLATE_CHARS
+        ):
             templates.setdefault(ntid, {})[ord_] = (
                 question.decode("utf-8", errors="replace"), answer.decode("utf-8", errors="replace")
             )
@@ -254,16 +277,17 @@ def _cards(db: sqlite3.Connection, media_names: list[str]) -> tuple[list[Card], 
     for card_id, deck_id, ord_, mid, flds in rows:
         if len(cards) >= MAX_CARDS:
             raise AnkiPackageError(f"The deck has more than {MAX_CARDS} cards.")
-        values = flds.split(FIELD_SEPARATOR)
-        if any("image-occlusion:" in value for value in values):
+        values = flds.split(FIELD_SEPARATOR) if isinstance(flds, str) else []
+        if not values or any(len(v) > MAX_FIELD_CHARS or "image-occlusion:" in v for v in values):
             skipped += 1
             continue
         sides = _render(notetypes.get(mid), values, ord_)
-        if sides is None:
+        # Markup left after rendering (a nested cloze, a broken template) would be read aloud.
+        if sides is None or any("{{" in side or "}}" in side for side in sides):
             skipped += 1
             continue
         question, answer = (_HtmlText.of(side) for side in sides)
-        if not question.text:
+        if not question.text or not (answer.text or answer.images):
             skipped += 1
             continue
         question_images = _rename(question.images, media_index, wanted)
@@ -279,6 +303,10 @@ def _rename(images: list[str], media_index: dict[str, int], wanted: dict[int, st
     renamed: list[str] = []
     for name in images:
         index = media_index.get(name)
+        if index is None:
+            # Anki writes some names percent-encoded in the HTML (a space as %20).
+            name = unquote(name)
+            index = media_index.get(name)
         extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
         if index is None or extension not in IMAGE_EXTENSIONS:
             continue
@@ -294,10 +322,12 @@ def _rename(images: list[str], media_index: dict[str, int], wanted: dict[int, st
 
 def _render(notetype: _Notetype | None, values: list[str], ord_: int) -> tuple[str, str] | None:
     """The question and answer HTML of one card; None when it has nothing to ask."""
-    if notetype is None or ord_ not in notetype.templates or len(notetype.fields) != len(values):
+    # A cloze note type has one template; its card ord is the cloze number minus one.
+    template_ord = min(notetype.templates, default=None) if notetype and notetype.cloze else ord_
+    if notetype is None or template_ord not in notetype.templates or len(notetype.fields) != len(values):
         return _render_without_template(values, ord_)
     fields = dict(zip(notetype.fields, values))
-    question_format, answer_format = notetype.templates[ord_]
+    question_format, answer_format = notetype.templates[template_ord]
     number = ord_ + 1
     if notetype.cloze and not any(int(m.group(1)) == number for v in values for m in _CLOZE.finditer(v)):
         return None
@@ -334,7 +364,8 @@ def _fill(template: str, fields: dict[str, str], number: int, answer_side: bool)
         value = fields.get(name.strip(), "")
         if "cloze" in filters.split(":"):
             return _cloze(value, number, answer_side)
-        if "type" in filters.split(":"):
+        # hint: is a collapsed reveal in Anki and type: an input box: neither is part of the question.
+        if {"type", "hint"} & set(filters.split(":")):
             return ""
         return value
 
@@ -363,6 +394,7 @@ class _HtmlText(HTMLParser):
     """Card HTML as plain lines, with the image sources it shows; scripts and styles dropped."""
 
     _BREAKS = frozenset({"br", "div", "p", "li", "tr", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol"})
+    _CELLS = frozenset({"td", "th"})
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -376,7 +408,10 @@ class _HtmlText(HTMLParser):
         parser = cls()
         parser.feed(_SOUND.sub("", html))
         parser.close()
-        lines = (" ".join(line.replace("\xa0", " ").split()) for line in "".join(parser._parts).split("\n"))
+        lines = (
+            " ".join(line.replace("\xa0", " ").split()).strip(" |")
+            for line in "".join(parser._parts).split("\n")
+        )
         parser.text = "\n".join(line for line in lines if line)
         return parser
 
@@ -389,6 +424,8 @@ class _HtmlText(HTMLParser):
                 self.images.append(source)
         elif tag in self._BREAKS:
             self._parts.append("\n- " if tag == "li" else "\n")
+        elif tag == "sup":
+            self._parts.append("^")
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag not in ("script", "style"):
@@ -399,6 +436,8 @@ class _HtmlText(HTMLParser):
             self._skip = max(0, self._skip - 1)
         elif tag in self._BREAKS:
             self._parts.append("\n")
+        elif tag in self._CELLS:
+            self._parts.append(" | ")
 
     def handle_data(self, data: str) -> None:
         if not self._skip:

@@ -81,9 +81,7 @@ async def test_a_card_answered_wrong_is_asked_again_and_reaches_the_handoff_fact
     assert app._facts.exam_results == [("What is a firewall?", "incorrect", "said a router")]
 
 
-async def test_card_images_come_with_a_src_the_image_primitive_accepts(tmp_path):
-    from socra_server.domain.scene import IMAGE_SRC
-
+async def test_card_images_come_as_deck_media_names_for_a_picture_primitive(tmp_path):
     path = write_apkg(sample_package(), tmp_path / "Course.apkg")
     store = DeckStore(tmp_path / "decks")
     _, toolbox = await _exam_session(tmp_path, DeckSession(store, random.Random(0)))
@@ -93,8 +91,8 @@ async def test_card_images_come_with_a_src_the_image_primitive_accepts(tmp_path)
     cards = [await _call(toolbox, "next_card") for _ in range(4)]
     tcp = next(c for c in cards if c["question"] == "Which layer is TCP?")
 
-    assert tcp["question_images"] == [f"{deck}/m0.png"] and tcp["answer_images"] == [f"{deck}/m1.jpg"]
-    assert all(IMAGE_SRC.fullmatch(src) for src in tcp["question_images"] + tcp["answer_images"])
+    # The src form #156 proposes for a deck's media.
+    assert tcp["question_images"] == [f"deck:{deck}/m0.png"] and tcp["answer_images"] == [f"deck:{deck}/m1.jpg"]
     assert (store.root / deck / "media" / "m0.png").read_bytes() == b"\x89PNG fake"
 
 
@@ -155,3 +153,84 @@ async def test_a_toolbox_without_decks_says_they_are_unavailable():
 
     assert await toolbox.next_card() == "Decks are not available in this session."
     assert await toolbox.record_exam_result("q", "correct", "", card="1") == "ok Decks are not available in this session."
+
+
+# --- Review findings (#154) ----------------------------------------------------------------------
+
+async def test_grading_a_card_that_was_not_drawn_records_nothing(tmp_path):
+    path = write_apkg(sample_package(), tmp_path / "Course.apkg")
+    app, toolbox = await _exam_session(tmp_path)
+    deck = (await _call(toolbox, "import_deck", path=str(path)))["deck"]
+    await _call(toolbox, "start_deck", deck=deck, subdeck="Course::Security")
+    card = await _call(toolbox, "next_card")
+
+    await _call(toolbox, "record_exam_result", question=card["question"], verdict="correct", card=card["card"])
+    again = await _call(toolbox, "record_exam_result", question=card["question"], verdict="correct", card=card["card"])
+    unknown = await _call(toolbox, "record_exam_result", question="x", verdict="correct", card="12345")
+
+    assert "already graded" in again and "not in this exam" in unknown
+    assert app._facts.exam_results == [("What is a firewall?", "correct", "")]
+
+
+async def test_an_unexpected_failure_while_reading_comes_back_as_an_error(tmp_path, monkeypatch):
+    from socra_server import deck_session
+
+    def broken(_path):
+        raise RuntimeError("File is encrypted, password required")
+
+    monkeypatch.setattr(deck_session, "read_apkg", broken)
+    path = write_apkg(sample_package(), tmp_path / "Course.apkg")
+    _, toolbox = await _exam_session(tmp_path)
+
+    reply = await _call(toolbox, "import_deck", path=str(path))
+
+    assert reply["status"] == "error" and "could not be imported" in reply["message"]
+
+
+async def test_a_network_path_is_refused_without_opening_it(tmp_path):
+    _, toolbox = await _exam_session(tmp_path)
+
+    reply = await _call(toolbox, "import_deck", path=r"\\attacker\share\deck.apkg")
+
+    assert reply["status"] == "error" and "network" in reply["message"]
+
+
+async def test_a_file_replaced_while_importing_is_not_stored_under_the_old_id(tmp_path, monkeypatch):
+    from socra_server import deck_session
+
+    path = write_apkg(sample_package(), tmp_path / "Course.apkg")
+    real = deck_session.read_apkg
+
+    def replaced_midway(source):
+        contents = real(source)
+        source.write_bytes(source.read_bytes() + b"changed")
+        return contents
+
+    monkeypatch.setattr(deck_session, "read_apkg", replaced_midway)
+    store = DeckStore(tmp_path / "decks")
+    _, toolbox = await _exam_session(tmp_path, DeckSession(store, random.Random(0)))
+
+    reply = await _call(toolbox, "import_deck", path=str(path))
+
+    assert reply["status"] == "error" and "changed" in reply["message"]
+    assert not any(store.root.glob("*/deck.json"))
+
+
+async def test_two_imports_of_one_file_at_once_both_succeed(tmp_path):
+    import asyncio
+
+    path = write_apkg(sample_package(), tmp_path / "Course.apkg")
+    decks = DeckSession(DeckStore(tmp_path / "decks"), random.Random(0))
+
+    first, second = await asyncio.gather(decks.import_deck(str(path)), decks.import_deck(str(path)))
+
+    statuses = sorted(json.loads(r)["status"] for r in (first, second))
+    assert statuses == ["already_imported", "imported"]
+
+
+def test_an_unreadable_deck_file_loads_as_missing(tmp_path):
+    store = DeckStore(tmp_path)
+    (tmp_path / "0123456789abcdef").mkdir()
+    (tmp_path / "0123456789abcdef" / "deck.json").write_text("[]", encoding="utf-8")
+
+    assert store.load("0123456789abcdef") is None

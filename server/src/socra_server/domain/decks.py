@@ -85,8 +85,16 @@ class DeckExam:
     def total(self) -> int:
         return len(self._cards)
 
-    def next(self) -> tuple[Card, int, bool] | None:
-        """The next card, its position among first asks and whether it is a retry; None at the end."""
+    def next(self, skip: bool = False) -> tuple[Card, int, bool] | None:
+        """The next card, its position among first asks and whether it is a retry; None at the end.
+
+        A card drawn and not graded (the user interrupted, the call was repeated) goes back to
+        the end of the queue while it has asks left, so moving on never loses it; ``skip``
+        drops it instead (it counts as ungraded)."""
+        for card_id in sorted(self._awaiting, key=list(self._cards).index):
+            if not skip and self._progress[card_id].asks < MAX_ASKS:
+                self._queue.append(card_id)
+        self._awaiting.clear()
         if not self._queue:
             return None
         card_id = self._queue.pop(0)
@@ -98,14 +106,21 @@ class DeckExam:
         self._awaiting.add(card_id)
         return self._cards[card_id], self._first_asks, retry
 
-    def grade(self, card_id: str, verdict: str) -> str:
-        """Record the verdict on a drawn card; a miss puts it back later. Returns text for the agent."""
+    def refusal(self, card_id: str, verdict: str) -> str | None:
+        """Why a verdict on this card cannot be taken now; None when it can."""
         if verdict not in VERDICTS:
             return "The verdict must be one of: correct, partial or incorrect."
         if card_id not in self._cards:
             return f"Card {card_id} is not in this exam."
         if card_id not in self._awaiting:
             return f"Card {card_id} was not drawn or is already graded; call next_card."
+        return None
+
+    def grade(self, card_id: str, verdict: str) -> str:
+        """Record the verdict on a drawn card; a miss puts it back later. Returns text for the agent."""
+        refusal = self.refusal(card_id, verdict)
+        if refusal is not None:
+            return refusal
         self._awaiting.discard(card_id)
         progress = self._progress[card_id]
         progress.verdict = verdict

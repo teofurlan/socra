@@ -67,7 +67,9 @@ async def _start_deck(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
     return await toolbox.start_deck(str(args.get("deck", "")), str(args.get("subdeck") or ""))
 
 
-async def _next_card(toolbox: SocraToolbox, _args: dict[str, Any]) -> str:
+async def _next_card(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
+    if args.get("skip") is True:
+        return await toolbox.next_card(skip=True)
     return await toolbox.next_card()
 
 
@@ -288,10 +290,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         NEXT_CARD,
         "Draws the next card of the deck exam: card id, question, answer (only for grading; never "
-        "say it before the user answers), question_images and answer_images (image src values "
-        "for present), position of total and whether it is a retry. Returns finished with the "
-        "score when no card is left.",
-        {"type": "object", "properties": {}},
+        "say it before the user answers), question_images and answer_images (deck:<id>/<file> "
+        "names of the card's pictures), position of total and whether it is a retry. A card drawn "
+        "and not graded comes back at the end; pass skip true to drop it instead (a card you cannot "
+        "ask). Returns finished with the score when no card is left.",
+        {
+            "type": "object",
+            "properties": {
+                "skip": {"type": "boolean", "description": "Drop the ungraded card just drawn instead of asking it again later"},
+            },
+        },
         _next_card,
     ),
 )
@@ -320,11 +328,15 @@ class CallbackToolbox:
         return await self.switch(target)
 
     async def record_exam_result(self, question: str, verdict: str, note: str, card: str = "") -> str:
-        recorded = await self.record(question, verdict, note)
         if not card:
-            return recorded
-        graded = self.decks.grade(card, verdict) if self.decks is not None else _NO_DECKS
-        return f"{recorded} {graded}"
+            return await self.record(question, verdict, note)
+        if self.decks is None:
+            return f"{await self.record(question, verdict, note)} {_NO_DECKS}"
+        # Grade first: a card that was not drawn, or was graded already, records nothing.
+        accepted, graded = self.decks.grade(card, verdict)
+        if not accepted:
+            return graded
+        return f"{await self.record(question, verdict, note)} {graded}"
 
     async def import_deck(self, path: str) -> str:
         return await self.decks.import_deck(path) if self.decks is not None else _NO_DECKS
@@ -332,8 +344,8 @@ class CallbackToolbox:
     async def start_deck(self, deck: str, subdeck: str = "") -> str:
         return await self.decks.start_deck(deck, subdeck) if self.decks is not None else _NO_DECKS
 
-    async def next_card(self) -> str:
-        return await self.decks.next_card() if self.decks is not None else _NO_DECKS
+    async def next_card(self, skip: bool = False) -> str:
+        return await self.decks.next_card(skip) if self.decks is not None else _NO_DECKS
 
     async def search_transcript(self, query: str, limit: int) -> list[Any]:
         return await self.search(query, limit)

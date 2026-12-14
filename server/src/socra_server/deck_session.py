@@ -8,12 +8,16 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import random
+import threading
 from pathlib import Path
 
 from socra_server.adapters.anki_package import AnkiPackageError, read_apkg
 from socra_server.adapters.deck_store import DeckStore
 from socra_server.domain.decks import Deck, DeckExam
+
+logger = logging.getLogger(__name__)
 
 MAX_PACKAGE_BYTES = 512 * 1024 * 1024
 MAX_SUBDECKS_LISTED = 60
@@ -40,21 +44,34 @@ class DeckSession:
         self.store = store or DeckStore()
         self._rng = rng or random.Random()
         self._exam: DeckExam | None = None
+        # One import at a time, so two calls for the same file never write its folder together.
+        self._importing = threading.Lock()
 
     def reset(self) -> None:
         """Forget the exam in progress (a new session starts without one)."""
         self._exam = None
 
     async def import_deck(self, path: str) -> str:
-        source = Path(path.strip().strip('"')).expanduser()
-        if source.suffix.lower() != ".apkg":
-            return _error("Give the full path of an Anki package, a file ending in .apkg.")
+        text = path.strip().strip('"')
+        # Opening a UNC path makes Windows contact that host (and offer the user's credentials).
+        if text.startswith(("\\\\", "//")):
+            return _error("Socra imports decks from this computer only, not from a network path.")
         try:
-            return await asyncio.to_thread(self._import, source)
+            source = Path(text).expanduser()
+            if source.suffix.lower() != ".apkg":
+                return _error("Give the full path of an Anki package, a file ending in .apkg.")
+            return await asyncio.to_thread(self._import_one_at_a_time, source)
         except AnkiPackageError as exc:
             return _error(str(exc))
         except OSError as exc:
             return _error(f"The deck could not be read or stored: {exc.strerror or exc}")
+        except Exception as exc:
+            logger.exception("Importing the deck %s failed", text)
+            return _error(f"The deck could not be imported ({type(exc).__name__}: {exc}).")
+
+    def _import_one_at_a_time(self, source: Path) -> str:
+        with self._importing:
+            return self._import(source)
 
     def _import(self, source: Path) -> str:
         if not source.is_file():
@@ -66,6 +83,8 @@ class DeckSession:
         status = "already_imported"
         if deck is None:
             contents = read_apkg(source)
+            if _deck_id(source) != deck_id:
+                return _error("The file changed while Socra was importing it; import it again.")
             if not contents.cards:
                 return _error("The deck has no cards Socra can ask.")
             deck = Deck(id=deck_id, name=source.stem, cards=contents.cards, skipped=contents.skipped)
@@ -89,22 +108,27 @@ class DeckSession:
         self._exam = DeckExam(deck, cards, self._rng)
         return _reply("started", deck=deck.id, subdeck=subdeck.strip() or None, cards=len(cards))
 
-    async def next_card(self) -> str:
+    async def next_card(self, skip: bool = False) -> str:
         exam = self._exam
         if exam is None:
             return _reply("no_exam", message="No deck exam is running; call start_deck first.")
-        drawn = exam.next()
+        drawn = exam.next(skip=skip)
         if drawn is None:
             return _reply("finished", score=exam.score())
         card, position, retry = drawn
         return _reply(
             "card", card=card.id, position=position, total=exam.total, retry=retry,
             remaining=exam.remaining, deck=card.deck, question=card.question, answer=card.answer,
-            question_images=[f"{exam.deck.id}/{name}" for name in card.question_images],
-            answer_images=[f"{exam.deck.id}/{name}" for name in card.answer_images],
+            question_images=[f"deck:{exam.deck.id}/{name}" for name in card.question_images],
+            answer_images=[f"deck:{exam.deck.id}/{name}" for name in card.answer_images],
         )
 
-    def grade(self, card_id: str, verdict: str) -> str:
-        if self._exam is None:
-            return "No deck exam is running, so the card was not graded."
-        return self._exam.grade(card_id.strip(), verdict)
+    def grade(self, card_id: str, verdict: str) -> tuple[bool, str]:
+        """Grade a drawn card: (accepted, text for the agent). A refused verdict changes nothing."""
+        exam = self._exam
+        if exam is None:
+            return False, "No deck exam is running, so the card was not graded."
+        refusal = exam.refusal(card_id.strip(), verdict)
+        if refusal is not None:
+            return False, refusal
+        return True, exam.grade(card_id.strip(), verdict)

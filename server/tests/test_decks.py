@@ -98,8 +98,8 @@ def test_the_score_counts_each_card_by_its_last_verdict():
     exam.grade(first.id, "incorrect")
     second = exam.next()[0]
     exam.grade(second.id, "correct")
-    exam.next()  # drawn and never graded
-    retried = exam.next()[0]
+    exam.next()  # drawn and never graded: skipped
+    retried = exam.next(skip=True)[0]
     exam.grade(retried.id, "correct")
 
     assert retried.id == first.id
@@ -107,3 +107,31 @@ def test_the_score_counts_each_card_by_its_last_verdict():
     assert {k: v for k, v in exam.score().items() if k != "missed"} == {
         "total": 3, "correct": 2, "partial": 0, "incorrect": 0, "ungraded": 1,
     }
+
+
+def test_drawing_again_before_grading_puts_the_ungraded_card_back_at_the_end():
+    deck = _deck("A", "A", "A")
+    exam = DeckExam(deck, deck.cards, random.Random(2))
+
+    skipped = exam.next()[0]
+    second = exam.next()[0]  # the user interrupted; the agent drew again without grading
+    exam.grade(second.id, "correct")
+
+    rest = []
+    while (drawn := exam.next()) is not None:
+        rest.append(drawn)
+        exam.grade(drawn[0].id, "correct")
+
+    assert rest[-1][0].id == skipped.id and rest[-1][2] is True
+
+
+def test_skip_drops_the_ungraded_card_for_good():
+    deck = _deck("A", "A")
+    exam = DeckExam(deck, deck.cards, random.Random(2))
+
+    dropped = exam.next()[0]
+    kept = exam.next(skip=True)[0]
+    exam.grade(kept.id, "correct")
+
+    assert exam.next() is None
+    assert dropped.id != kept.id and exam.score()["ungraded"] == 1

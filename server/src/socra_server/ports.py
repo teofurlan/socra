@@ -79,8 +79,9 @@ class SocraToolbox(Protocol):
         """Start an exam on an imported deck or one of its subdecks; returns JSON text."""
         ...
 
-    async def next_card(self) -> str:
-        """Draw the next card of the deck exam, or its score at the end; returns JSON text."""
+    async def next_card(self, skip: bool = False) -> str:
+        """Draw the next card of the deck exam, or its score at the end; ``skip`` drops the
+        ungraded card drawn before instead of asking it again. Returns JSON text."""
         ...
 
     async def search_transcript(self, query: str, limit: int) -> list[Any]:

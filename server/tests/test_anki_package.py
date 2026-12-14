@@ -7,7 +7,9 @@ import pytest
 
 from socra_server.adapters import zstd_codec
 from socra_server.adapters.anki_package import AnkiPackageError, read_apkg
-from tests.apkg_builder import BASIC, CLOZE, IMAGE_OCCLUSION, REVERSED, Package, sample_package, write_apkg
+from tests.apkg_builder import (
+    BASIC, CLOZE, IMAGE_OCCLUSION, REVERSED, Notetype, Package, collection_bytes, sample_package, write_apkg,
+)
 
 
 def _by_question(contents):
@@ -139,3 +141,132 @@ def test_truncated_zstd_data_is_refused_instead_of_read_short():
 
     with pytest.raises(zstd_codec.ZstdError, match="truncated"):
         zstd_codec.decompress(packed[:-3], 1_000_000)
+
+
+# --- Review findings (#154): each pins a hostile or unusual input -------------------------------
+
+def _one_type(tmp_path, notetype, fields, cards=1, name="custom.apkg"):
+    package = Package(decks={1: "Default"}, notetypes=[], custom=[notetype])
+    package.note(1, notetype.id, fields, 1, cards=cards)
+    return read_apkg(write_apkg(package, tmp_path / name))
+
+
+def test_a_hint_field_is_not_spoken_with_the_question(tmp_path):
+    notetype = Notetype(2001, "Hinted", ["Front", "Back"], [("{{Front}}<br>{{hint:Back}}", "{{Back}}")])
+
+    card = _one_type(tmp_path, notetype, ["Capital of France?", "Paris"]).cards[0]
+
+    assert card.question == "Capital of France?"
+    assert card.answer == "Paris"
+
+
+def test_a_nested_cloze_note_is_skipped_instead_of_asking_broken_markup(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.note(1, CLOZE, ["{{c1::foo {{c2::bar}} baz}} end", ""], 1, cards=2)
+    package.note(2, BASIC, ["Kept?", "Yes"], 1)
+
+    contents = read_apkg(write_apkg(package, tmp_path / "nested.apkg"))
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+    assert contents.skipped == 2
+
+
+def test_a_cloze_card_past_the_first_uses_the_template_whatever_the_field_order(tmp_path):
+    notetype = Notetype(2002, "Cloze extra first", ["Extra", "Text"],
+                        [("{{cloze:Text}}", "{{cloze:Text}}<br>{{Extra}}")], cloze=True)
+
+    contents = _one_type(tmp_path, notetype, ["Note", "{{c1::Paris}} is in {{c2::France}}"], cards=2)
+
+    assert {(c.question, c.answer) for c in contents.cards} == {
+        ("[...] is in France", "Paris\nNote"), ("Paris is in [...]", "France\nNote"),
+    }
+
+
+def test_table_cells_and_superscripts_keep_their_boundaries(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.note(1, BASIC, ["Values?", "<table><tr><td>1</td><td>2</td></tr><tr><td>a</td><td>b</td></tr></table>x<sup>2</sup>"], 1)
+
+    card = read_apkg(write_apkg(package, tmp_path / "table.apkg")).cards[0]
+
+    assert card.answer == "1 | 2\na | b\nx^2"
+
+
+def test_a_percent_encoded_image_source_finds_its_media(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.media = [("my pic.png", b"png")]
+    package.note(1, BASIC, ['Which? <img src="my%20pic.png">', "That one"], 1)
+
+    contents = read_apkg(write_apkg(package, tmp_path / "encoded.apkg"))
+
+    assert contents.cards[0].question_images == ("m0.png",)
+    assert contents.media == {"m0.png": b"png"}
+
+
+def test_a_card_with_an_empty_answer_is_skipped(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.note(1, BASIC, ["Question with no answer?", "<br>"], 1)
+    package.note(2, BASIC, ["Kept?", "Yes"], 1)
+
+    contents = read_apkg(write_apkg(package, tmp_path / "empty.apkg"))
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+    assert contents.skipped == 1
+
+
+def test_a_cloze_number_too_long_to_parse_skips_only_that_note(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.note(1, CLOZE, ["{{c" + "9" * 5000 + "::x}} y", ""], 1)
+    package.note(2, BASIC, ["Kept?", "Yes"], 1)
+
+    contents = read_apkg(write_apkg(package, tmp_path / "digits.apkg"))
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+
+
+def test_an_oversized_field_skips_its_note(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.note(1, BASIC, ["x" * 200_001, "y"], 1)
+    package.note(2, BASIC, ["Kept?", "Yes"], 1)
+
+    contents = read_apkg(write_apkg(package, tmp_path / "huge.apkg"))
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+    assert contents.skipped == 1
+
+
+def test_a_collection_whose_queries_never_end_is_stopped(tmp_path, monkeypatch):
+    import sqlite3
+
+    from socra_server.adapters import anki_package
+
+    folder = tmp_path / "build"
+    folder.mkdir()
+    package = Package()
+    package.note(0, BASIC, ["Q", "A"], 1)
+    data = collection_bytes(package, folder)
+    db_path = folder / "loop.sqlite"
+    db_path.write_bytes(data)
+    db = sqlite3.connect(db_path)
+    db.execute("DROP TABLE cards")
+    db.execute(
+        "CREATE VIEW cards AS WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) "
+        "SELECT x AS id, 0 AS nid, 1 AS did, 0 AS ord, 0 AS odid FROM n WHERE x < 0"
+    )
+    db.commit()
+    db.close()
+    monkeypatch.setattr(anki_package, "QUERY_SECONDS", 0.5)
+
+    with pytest.raises(AnkiPackageError, match="too long"):
+        read_apkg(write_apkg(Package(), tmp_path / "loop.apkg", collection=db_path.read_bytes()))
+
+
+def test_a_temp_file_that_cannot_be_removed_does_not_lose_the_import(tmp_path, monkeypatch):
+    from socra_server.adapters import anki_package
+
+    def locked(_path):
+        raise PermissionError("in use")
+
+    path = write_apkg(sample_package(), tmp_path / "course.apkg")
+    monkeypatch.setattr(anki_package.os, "unlink", locked)
+
+    assert len(read_apkg(path).cards) == 5

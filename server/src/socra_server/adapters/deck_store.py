@@ -65,7 +65,7 @@ class DeckStore:
             )
         except FileNotFoundError:
             return None
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             logger.warning("Imported deck %s is unreadable", deck_id, exc_info=True)
             return None
 
