@@ -123,7 +123,7 @@ class AgentApp:
             switch=self._tool_switch, record=self._tool_record, search=self._tool_search,
             play=self._tool_present, clear=self._tool_clear,
             point=self._tool_point, show=self._tool_show, replay=self._tool_replay,
-            decks=self._decks,
+            decks=self._decks, mode=lambda: self._session["mode"] if self._session else None,
         )
         self._switch_request: str | None = None
         # A scene that ended and is still on the page, waiting for the agent to clear it, and the

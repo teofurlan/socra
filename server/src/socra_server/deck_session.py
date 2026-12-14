@@ -286,10 +286,16 @@ class DeckSession:
                     "(that does not change the schedule).",
         )
 
-    async def next_card(self, skip: bool = False) -> str:
+    async def next_card(self, skip: bool = False, attempt: int | None = None) -> str:
+        """Draw the next card. ``attempt`` goes with ``skip``: the draw to drop, so a skip that
+        arrives late is refused instead of dropping another card."""
         exam = self._exam
         if exam is None:
             return _reply("no_exam", message="No deck exam is running; call start_deck first.")
+        if skip:
+            refusal = exam.skip_refusal(attempt)
+            if refusal is not None:
+                return _error(refusal)
         drawn = exam.next(skip=skip)
         if drawn is None:
             fields = {}

@@ -428,3 +428,65 @@ async def test_the_subdeck_index_is_built_before_the_deck_is_saved(tmp_path, mon
     await _call(toolbox, "import_deck", path=str(path))
 
     assert built == [1, "save"]
+
+
+# --- Review findings (#154), third round ---------------------------------------------------------
+
+async def test_a_skip_names_the_draw_it_drops(tmp_path):
+    path = write_apkg(sample_package(), tmp_path / "Course.apkg")
+    _, toolbox = await _exam_session(tmp_path)
+    deck = (await _call(toolbox, "import_deck", path=str(path)))["deck"]
+    await _call(toolbox, "start_deck", deck=deck, subdeck="Course::Security")
+    first = await _call(toolbox, "next_card")
+    await _call(toolbox, "start_deck", deck=deck, subdeck="Course::Security")
+    second = await _call(toolbox, "next_card")
+
+    late = await _call(toolbox, "next_card", skip=True, attempt=first["attempt"])
+    assert late["status"] == "error" and "earlier draw" in late["message"]
+    right = await _call(toolbox, "next_card", skip=True, attempt=second["attempt"])
+    assert right["status"] == "finished" and right["score"]["ungraded"] == 1
+
+
+async def test_a_skip_whose_attempt_is_not_a_number_is_refused(tmp_path):
+    _, toolbox = await _exam_session(tmp_path)
+
+    assert "whole number" in await _call(toolbox, "next_card", skip=True, attempt="soon")
+
+
+def test_the_deck_exam_prompt_tells_the_agent_to_pass_the_attempt_with_a_skip():
+    assert "skip true and the card's attempt" in get_mode("exam").instructions
+
+
+async def test_the_deck_exam_cannot_be_changed_from_another_mode(tmp_path):
+    from tests.test_agent_mode import VALID, _switch
+
+    path = write_apkg(sample_package(), tmp_path / "Course.apkg")
+    exam_convo = Convo([[ReplyDone(VALID)]])
+    backend = ModeBackend([exam_convo, Convo([[ReplyDone("ok")], [ReplyDone(VALID)]]), Convo([[ReplyDone("ok")]])])
+    channel = FakeChannel()
+    app = AgentApp(
+        channel=channel, registry=BackendRegistry([backend]), loader=FakeLoader(),
+        folder_picker=lambda: None, decks=DeckSession(DeckStore(tmp_path / "decks"), random.Random(5)),
+    )
+    await app.handle_start("fake", "small", str(tmp_path), mode="exam")
+    await app._start_task
+    toolbox = backend.opens[0]["toolbox"]
+    deck = (await _call(toolbox, "import_deck", path=str(path)))["deck"]
+    await _call(toolbox, "start_deck", deck=deck, subdeck="Course::Security")
+    card = await _call(toolbox, "next_card")
+
+    await _switch(app, channel, "mentor")
+    assert backend.opens[1]["mode"].id == "mentor"
+    refused = await _call(
+        toolbox, "record_exam_result", question=card["question"], verdict="correct", card=card["card"],
+        attempt=card["attempt"],
+    )
+    skipped = await _call(toolbox, "next_card", skip=True)
+
+    assert "Exam mode" in refused and "Exam mode" in skipped
+    assert app._facts.exam_results == []
+    # The exam survives the detour: back in Exam mode the card is still waiting for its verdict.
+    await _switch(app, channel, "exam")
+    await _call(toolbox, "record_exam_result", question=card["question"], verdict="correct",
+                card=card["card"], attempt=card["attempt"])
+    assert app._facts.exam_results == [(card["question"], "correct", "")]

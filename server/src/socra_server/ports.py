@@ -86,10 +86,11 @@ class SocraToolbox(Protocol):
         up to ``new_limit`` new ones, scheduled) or ``cram`` (all cards, no schedule); returns JSON text."""
         ...
 
-    async def next_card(self, skip: bool = False) -> str:
+    async def next_card(self, skip: bool = False, attempt: int | None = None) -> str:
         """Draw the next card of the deck exam, or its score at the end; ``skip`` drops the
-        ungraded card drawn before instead of asking it again. Returns JSON text; a finished
-        review session also reports ``due_tomorrow``."""
+        ungraded card drawn before instead of asking it again, and ``attempt`` names the draw to
+        drop (another one refuses the skip). Returns JSON text; a finished review session also
+        reports ``due_tomorrow``."""
         ...
 
     async def search_transcript(self, query: str, limit: int) -> list[Any]:
