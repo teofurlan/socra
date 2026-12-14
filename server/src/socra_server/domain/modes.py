@@ -17,6 +17,9 @@ POINT_AT = "point_at"
 SHOW_RESULT = "show_result"
 REPLAY_STEP = "replay_step"
 SCENE_GUIDE_TOOL = "scene_guide"
+IMPORT_DECK = "import_deck"
+START_DECK = "start_deck"
+NEXT_CARD = "next_card"
 
 
 class UnknownMode(ValueError):
@@ -66,6 +69,20 @@ VOICE_RULES = (
 PLAIN_AGENT_INSTRUCTIONS = (
     f"{VOICE_RULES}When you change code, say in one or two plain sentences what you changed and "
     "why; never read code, diffs or command output aloud, and skip tables and long lists."
+)
+
+_DECK_EXAM = (
+    "When the user wants to be examined on an Anki deck (an .apkg file), find the file with your "
+    "tools and call import_deck with its full path. Say in one or two sentences which subdecks it "
+    "has, with their card counts, and ask which one to practise (or all of it); then call "
+    "start_deck. For each card call next_card and ask its question in your own spoken words "
+    "without changing its meaning; never reveal or hint at the card's answer before the user "
+    "answers. Grade the spoken answer against the card's answer, say briefly whether it was "
+    "right and, when it was not, what the answer is, and call record_exam_result with the card "
+    "id. When a card has question_images, show them while you ask: call present with an image "
+    "object per image (src exactly as given) and one step that asks the question. Show "
+    "answer_images only after grading, the same way, and call clear_scene before the next card. "
+    "Stop when next_card returns finished and say the score in one sentence. "
 )
 
 _COMMON = (
@@ -119,17 +136,22 @@ MODES: dict[str, Mode] = {
         id="exam",
         label="Exam",
         instructions=(
-            "You are examining the user orally about their project. Ask one question at a "
+            "You are examining the user orally about their project, or on an Anki deck they "
+            "give you. Ask one question at a "
             "time, listen to the spoken answer, give brief spoken feedback, then ask the "
             "next. After grading each answer, call record_exam_result with the question, a "
             "verdict (correct, partial or incorrect) and a short note. Do not edit files. "
             "To show the code or diagram a question refers to, call scene_guide then present; "
             "never show the answer. "
+            f"{_DECK_EXAM}"
             f"{_SCENE_CHECK}"
             f"{_COMMON}"
         ),
         tools=frozenset(
-            {SWITCH_MODE, SEARCH_TRANSCRIPT, RECORD_EXAM_RESULT, SCENE_GUIDE_TOOL, PRESENT, CLEAR_SCENE, POINT_AT, SHOW_RESULT, REPLAY_STEP}
+            {
+                SWITCH_MODE, SEARCH_TRANSCRIPT, RECORD_EXAM_RESULT, SCENE_GUIDE_TOOL, PRESENT, CLEAR_SCENE,
+                POINT_AT, SHOW_RESULT, REPLAY_STEP, IMPORT_DECK, START_DECK, NEXT_CARD,
+            }
         ),
         opening=(
             "Start the exam now: ask the first question right away, with at most a very short "

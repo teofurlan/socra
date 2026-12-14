@@ -13,6 +13,8 @@ from typing import Any
 
 from socra_server.domain.modes import (
     CLEAR_SCENE,
+    IMPORT_DECK,
+    NEXT_CARD,
     POINT_AT,
     PRESENT,
     RECORD_EXAM_RESULT,
@@ -20,6 +22,7 @@ from socra_server.domain.modes import (
     SCENE_GUIDE_TOOL,
     SHOW_RESULT,
     SEARCH_TRANSCRIPT,
+    START_DECK,
     SWITCH_MODE,
     Mode,
 )
@@ -29,6 +32,7 @@ from socra_server.ports import SocraToolbox
 
 VERDICTS = ("correct", "partial", "incorrect")
 SEARCH_LIMIT = 5
+_NO_DECKS = "Decks are not available in this session."
 ToolHandler = Callable[[SocraToolbox, dict[str, Any]], Awaitable[str]]
 
 
@@ -48,9 +52,23 @@ async def _record_exam_result(toolbox: SocraToolbox, args: dict[str, Any]) -> st
     verdict = str(args.get("verdict", ""))
     if verdict not in VERDICTS:
         return "The verdict must be one of: correct, partial or incorrect."
-    return await toolbox.record_exam_result(
-        str(args.get("question", "")), verdict, str(args.get("note", ""))
-    )
+    question, note = str(args.get("question", "")), str(args.get("note", ""))
+    card = str(args.get("card") or "").strip()
+    if card:
+        return await toolbox.record_exam_result(question, verdict, note, card=card)
+    return await toolbox.record_exam_result(question, verdict, note)
+
+
+async def _import_deck(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
+    return await toolbox.import_deck(str(args.get("path", "")))
+
+
+async def _start_deck(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
+    return await toolbox.start_deck(str(args.get("deck", "")), str(args.get("subdeck") or ""))
+
+
+async def _next_card(toolbox: SocraToolbox, _args: dict[str, Any]) -> str:
+    return await toolbox.next_card()
 
 
 async def _search_transcript(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
@@ -114,13 +132,15 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         RECORD_EXAM_RESULT,
-        "Record the verdict on one answer to an exam or check question after grading it.",
+        "Record the verdict on one answer to an exam or check question after grading it. For a "
+        "deck card, pass its id as card: a partial or incorrect card is asked again later.",
         {
             "type": "object",
             "properties": {
                 "question": {"type": "string"},
                 "verdict": {"type": "string", "enum": list(VERDICTS)},
                 "note": {"type": "string"},
+                "card": {"type": "string", "description": "Id of the deck card graded, from next_card"},
             },
             "required": ["question", "verdict"],
         },
@@ -238,6 +258,42 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         },
         _replay_step,
     ),
+    ToolSpec(
+        IMPORT_DECK,
+        "Imports an Anki deck (.apkg) so you can examine the user on its cards. path is the "
+        "file's full path; find it with your tools. Importing the same file again is instant. "
+        "Returns the deck id, its card count and its subdecks (path and cards), or an error.",
+        {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "Full path of the .apkg file"}},
+            "required": ["path"],
+        },
+        _import_deck,
+    ),
+    ToolSpec(
+        START_DECK,
+        "Starts an exam on an imported deck: its cards in random order, missed ones asked again "
+        "later. subdeck is a path from import_deck (Parent::Child) and includes every deck below "
+        "it; omit it for the whole deck. Replaces any deck exam in progress.",
+        {
+            "type": "object",
+            "properties": {
+                "deck": {"type": "string", "description": "Deck id from import_deck"},
+                "subdeck": {"type": "string", "description": "Optional subdeck path"},
+            },
+            "required": ["deck"],
+        },
+        _start_deck,
+    ),
+    ToolSpec(
+        NEXT_CARD,
+        "Draws the next card of the deck exam: card id, question, answer (only for grading; never "
+        "say it before the user answers), question_images and answer_images (image src values "
+        "for present), position of total and whether it is a retry. Returns finished with the "
+        "score when no card is left.",
+        {"type": "object", "properties": {}},
+        _next_card,
+    ),
 )
 
 
@@ -257,12 +313,27 @@ class CallbackToolbox:
     point: Callable[[Any], Awaitable[str]]
     show: Callable[[Any], Awaitable[str]]
     replay: Callable[[Any], Awaitable[str]]
+    # The deck tools (DeckSession); a session without them answers that decks are unavailable.
+    decks: Any = None
 
     async def switch_mode(self, target: str) -> str:
         return await self.switch(target)
 
-    async def record_exam_result(self, question: str, verdict: str, note: str) -> str:
-        return await self.record(question, verdict, note)
+    async def record_exam_result(self, question: str, verdict: str, note: str, card: str = "") -> str:
+        recorded = await self.record(question, verdict, note)
+        if not card:
+            return recorded
+        graded = self.decks.grade(card, verdict) if self.decks is not None else _NO_DECKS
+        return f"{recorded} {graded}"
+
+    async def import_deck(self, path: str) -> str:
+        return await self.decks.import_deck(path) if self.decks is not None else _NO_DECKS
+
+    async def start_deck(self, deck: str, subdeck: str = "") -> str:
+        return await self.decks.start_deck(deck, subdeck) if self.decks is not None else _NO_DECKS
+
+    async def next_card(self) -> str:
+        return await self.decks.next_card() if self.decks is not None else _NO_DECKS
 
     async def search_transcript(self, query: str, limit: int) -> list[Any]:
         return await self.search(query, limit)

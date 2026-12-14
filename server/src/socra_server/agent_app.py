@@ -25,6 +25,7 @@ from socra_server.domain.walkthrough import parse_command
 from socra_server.walkthrough import WalkthroughRunner
 from socra_server.agent_registry import BackendRegistry, UnknownSelection
 from socra_server.app import get_wav_duration
+from socra_server.deck_session import DeckSession
 from socra_server.domain.agent import (
     AgentError,
     AgentSelection,
@@ -98,6 +99,7 @@ class AgentApp:
         loader: Any,
         folder_picker: FolderPicker,
         transcripts: Any = None,
+        decks: DeckSession | None = None,
     ) -> None:
         self.channel = channel
         self.registry = registry
@@ -115,10 +117,13 @@ class AgentApp:
         self._turns: list[Turn] = []
         self._transcript: Any = None
         self._previous_transcript: Any = None
+        # The Anki deck exam of the exam mode; it survives mode switches, not a new session.
+        self._decks = decks if decks is not None else DeckSession()
         self._toolbox = CallbackToolbox(
             switch=self._tool_switch, record=self._tool_record, search=self._tool_search,
             play=self._tool_present, clear=self._tool_clear,
             point=self._tool_point, show=self._tool_show, replay=self._tool_replay,
+            decks=self._decks,
         )
         self._switch_request: str | None = None
         # A scene that ended and is still on the page, waiting for the agent to clear it, and the
@@ -221,6 +226,7 @@ class AgentApp:
         await self._close_conversation()
         self._backend = backend
         self._facts = SessionFacts()
+        self._decks.reset()
         self._turns = []
         self._previous_transcript = None
         self._transcript = self._transcripts.start(folder) if self._transcripts else None

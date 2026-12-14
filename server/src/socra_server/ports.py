@@ -67,7 +67,20 @@ class SocraToolbox(Protocol):
         """Ask the user to confirm a switch to ``target``; returns text for the agent."""
         ...
 
-    async def record_exam_result(self, question: str, verdict: str, note: str) -> str:
+    async def record_exam_result(self, question: str, verdict: str, note: str, card: str = "") -> str:
+        """Record a verdict; with ``card`` it also grades that deck card (a miss comes back later)."""
+        ...
+
+    async def import_deck(self, path: str) -> str:
+        """Import an Anki package; returns JSON text with the deck id and its subdecks."""
+        ...
+
+    async def start_deck(self, deck: str, subdeck: str = "") -> str:
+        """Start an exam on an imported deck or one of its subdecks; returns JSON text."""
+        ...
+
+    async def next_card(self) -> str:
+        """Draw the next card of the deck exam, or its score at the end; returns JSON text."""
         ...
 
     async def search_transcript(self, query: str, limit: int) -> list[Any]:
