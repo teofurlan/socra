@@ -1,0 +1,109 @@
+"""The deck exam queue: subdecks, random order, retries and the score."""
+from __future__ import annotations
+
+import random
+
+from socra_server.domain.decks import MAX_ASKS, RETRY_GAP, Card, Deck, DeckExam
+
+
+def _deck(*paths: str) -> Deck:
+    return Deck(id="0" * 16, name="d", cards=tuple(
+        Card(id=str(i), deck=path, question=f"Q{i}", answer=f"A{i}") for i, path in enumerate(paths)
+    ))
+
+
+def _drain(exam: DeckExam, verdict: str = "correct") -> list[str]:
+    asked = []
+    while (drawn := exam.next()) is not None:
+        asked.append(drawn[0].id)
+        exam.grade(drawn[0].id, verdict)
+    return asked
+
+
+def test_subdecks_count_their_own_cards_and_every_deck_below():
+    deck = _deck("A::B", "A::B::C", "A::D", "E")
+
+    assert deck.subdecks() == [("A", 3), ("A::B", 2), ("A::B::C", 1), ("A::D", 1), ("E", 1)]
+
+
+def test_a_subdeck_includes_its_descendants_without_case_and_not_its_namesakes():
+    deck = _deck("A::B", "A::B::C", "A::Bx", "E")
+
+    assert [c.deck for c in deck.cards_in("a::b")] == ["A::B", "A::B::C"]
+    assert len(deck.cards_in("")) == 4
+    assert deck.cards_in("Z") is None
+
+
+def test_cards_come_in_a_random_order_fixed_by_the_generator():
+    deck = _deck(*["A"] * 8)
+
+    first = _drain(DeckExam(deck, deck.cards, random.Random(7)))
+    again = _drain(DeckExam(deck, deck.cards, random.Random(7)))
+
+    assert sorted(first) == [str(i) for i in range(8)]
+    assert first == again
+    assert first != [str(i) for i in range(8)]
+
+
+def test_a_missed_card_comes_back_after_the_retry_gap():
+    deck = _deck(*["A"] * 6)
+    exam = DeckExam(deck, deck.cards, random.Random(1))
+
+    card, position, retry = exam.next()
+    assert (position, retry) == (1, False)
+    exam.grade(card.id, "incorrect")
+    following = []
+    for _ in range(RETRY_GAP):
+        drawn = exam.next()[0]
+        exam.grade(drawn.id, "correct")
+        following.append(drawn.id)
+    again, position, retry = exam.next()
+
+    assert card.id not in following
+    assert again.id == card.id and retry is True and position == RETRY_GAP + 1
+
+
+def test_a_card_missed_every_time_stops_after_max_asks_and_counts_as_missed():
+    deck = _deck("A")
+    exam = DeckExam(deck, deck.cards, random.Random(0))
+
+    asked = _drain(exam, "partial")
+
+    assert asked == ["0"] * MAX_ASKS
+    score = exam.score()
+    assert score["partial"] == 1 and score["correct"] == 0
+    assert score["missed"] == [{"card": "0", "question": "Q0"}]
+
+
+def test_only_a_drawn_ungraded_card_accepts_a_verdict():
+    deck = _deck("A", "A")
+    exam = DeckExam(deck, deck.cards, random.Random(0))
+
+    card = exam.next()[0]
+    other = next(c for c in deck.cards if c.id != card.id)
+
+    assert "not drawn" in exam.grade(other.id, "incorrect")
+    assert "not in this exam" in exam.grade("99", "correct")
+    assert "verdict" in exam.grade(card.id, "maybe")
+    assert exam.grade(card.id, "incorrect").startswith("Graded")
+    assert "already graded" in exam.grade(card.id, "incorrect")
+    assert exam.remaining == 2
+
+
+def test_the_score_counts_each_card_by_its_last_verdict():
+    deck = _deck("A", "A", "A")
+    exam = DeckExam(deck, deck.cards, random.Random(3))
+
+    first = exam.next()[0]
+    exam.grade(first.id, "incorrect")
+    second = exam.next()[0]
+    exam.grade(second.id, "correct")
+    exam.next()  # drawn and never graded
+    retried = exam.next()[0]
+    exam.grade(retried.id, "correct")
+
+    assert retried.id == first.id
+    assert exam.next() is None
+    assert {k: v for k, v in exam.score().items() if k != "missed"} == {
+        "total": 3, "correct": 2, "partial": 0, "incorrect": 0, "ungraded": 1,
+    }

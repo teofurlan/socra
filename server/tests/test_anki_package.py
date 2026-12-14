@@ -1,0 +1,141 @@
+"""Reading Anki packages in the format a current Anki exports (zstd SQLite, protobuf media)."""
+from __future__ import annotations
+
+import zipfile
+
+import pytest
+
+from socra_server.adapters import zstd_codec
+from socra_server.adapters.anki_package import AnkiPackageError, read_apkg
+from tests.apkg_builder import BASIC, CLOZE, IMAGE_OCCLUSION, REVERSED, Package, sample_package, write_apkg
+
+
+def _by_question(contents):
+    return {card.question: card for card in contents.cards}
+
+
+def test_basic_cards_become_plain_text_with_their_deck_path(tmp_path):
+    contents = read_apkg(write_apkg(sample_package(), tmp_path / "course.apkg"))
+
+    card = _by_question(contents)["What does DNS resolve?"]
+    assert card.answer == "Names to IP addresses"
+    assert card.deck == "Course::Networks::DNS"
+    assert card.id == "10"
+
+
+def test_lists_and_line_breaks_survive_as_lines(tmp_path):
+    contents = read_apkg(write_apkg(sample_package(), tmp_path / "course.apkg"))
+
+    assert _by_question(contents)["What is a firewall?"].answer == "- A filter\n- Between networks"
+
+
+def test_images_are_renamed_by_media_index_and_extracted_but_never_svg(tmp_path):
+    contents = read_apkg(write_apkg(sample_package(), tmp_path / "course.apkg"))
+
+    card = _by_question(contents)["Which layer is TCP?"]
+    assert card.question_images == ("m0.png",)
+    assert card.answer_images == ("m1.jpg",)
+    assert card.answer == "Transport"
+    assert contents.media == {"m0.png": b"\x89PNG fake", "m1.jpg": b"\xff\xd8 fake"}
+
+
+def test_a_cloze_note_gives_one_card_per_cloze_with_the_hint(tmp_path):
+    contents = read_apkg(write_apkg(sample_package(), tmp_path / "course.apkg"))
+
+    cards = _by_question(contents)
+    first = cards["[...] serves DNS"]
+    second = cards["Port 53 serves [protocol]"]
+    assert first.answer == "Port 53\nBoth UDP and TCP"
+    assert second.answer == "DNS\nBoth UDP and TCP"
+
+
+def test_a_reversed_note_asks_each_side(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.note(1, REVERSED, ["perro", "dog"], 1, cards=2)
+
+    contents = read_apkg(write_apkg(package, tmp_path / "words.apkg"))
+
+    assert {(c.question, c.answer) for c in contents.cards} == {("perro", "dog"), ("dog", "perro")}
+
+
+def test_image_occlusion_and_empty_cards_are_skipped_and_counted(tmp_path):
+    package = Package(decks={1: "Default"})
+    package.note(1, IMAGE_OCCLUSION, ["{{c1::image-occlusion:rect:left=.1:top=.2}}", '<img src="a.png">', ""], 1)
+    package.note(2, BASIC, ["", "only an answer"], 1)
+    package.note(3, BASIC, ["Kept?", "Yes"], 1)
+
+    contents = read_apkg(write_apkg(package, tmp_path / "mixed.apkg"))
+
+    assert [c.question for c in contents.cards] == ["Kept?"]
+    assert contents.skipped == 2
+
+
+def test_a_card_in_a_filtered_deck_keeps_its_original_deck(tmp_path):
+    package = Package(decks={1: "Default", 2: "Biology", 3: "Filtered"})
+    package.notes.append((1, BASIC, ["Cell?", "Unit of life"]))
+    package.cards.append((10, 1, 3, 0, 2))
+
+    contents = read_apkg(write_apkg(package, tmp_path / "bio.apkg"))
+
+    assert contents.cards[0].deck == "Biology"
+
+
+def test_a_note_whose_note_type_is_missing_asks_its_first_field(tmp_path):
+    package = Package(decks={1: "Default"}, notetypes=[])
+    package.note(1, BASIC, ["Front text", "Back text"], 1)
+    package.note(2, CLOZE, ["{{c1::Paris}} is in France", "Capital"], 1)
+
+    contents = read_apkg(write_apkg(package, tmp_path / "orphans.apkg"))
+
+    assert {(c.question, c.answer) for c in contents.cards} == {
+        ("Front text", "Back text"), ("[...] is in France", "Paris\nCapital"),
+    }
+
+
+def test_a_legacy_package_is_refused_with_a_way_out(tmp_path):
+    path = tmp_path / "old.apkg"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("collection.anki2", b"SQLite format 3\x00")
+        archive.writestr("media", b"{}")
+
+    with pytest.raises(AnkiPackageError, match="legacy"):
+        read_apkg(path)
+
+
+def test_a_file_that_is_not_a_zip_is_refused(tmp_path):
+    path = tmp_path / "notes.apkg"
+    path.write_bytes(b"not a zip")
+
+    with pytest.raises(AnkiPackageError, match="not a zip"):
+        read_apkg(path)
+
+
+def test_a_collection_that_is_not_zstd_is_refused(tmp_path):
+    path = tmp_path / "broken.apkg"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("collection.anki21b", b"plain bytes, not zstd")
+
+    with pytest.raises(AnkiPackageError, match="decompressed"):
+        read_apkg(path)
+
+
+def test_a_collection_that_is_not_sqlite_is_refused(tmp_path):
+    path = write_apkg(Package(), tmp_path / "garbage.apkg", collection=b"not a database" * 100)
+
+    with pytest.raises(AnkiPackageError, match="could not be read"):
+        read_apkg(path)
+
+
+def test_zstd_data_that_expands_past_the_limit_is_refused():
+    packed = zstd_codec.compress(b"\x00" * 10_000)
+
+    assert zstd_codec.decompress(packed, 10_000) == b"\x00" * 10_000
+    with pytest.raises(zstd_codec.ZstdError, match="expands"):
+        zstd_codec.decompress(packed, 9_999)
+
+
+def test_truncated_zstd_data_is_refused_instead_of_read_short():
+    packed = zstd_codec.compress(bytes(range(256)) * 64)
+
+    with pytest.raises(zstd_codec.ZstdError, match="truncated"):
+        zstd_codec.decompress(packed[:-3], 1_000_000)

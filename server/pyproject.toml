@@ -11,6 +11,8 @@ dependencies = [
     "piper-tts>=1.8.0",
     "faster-whisper>=1.0",
     "claude-agent-sdk>=0.2.170",
+    # .apkg collections are zstd-compressed; Python 3.14+ has compression.zstd
+    "zstandard>=0.23; python_version < '3.14'",
 ]
 
 [project.scripts]

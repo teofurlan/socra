@@ -1,0 +1,132 @@
+"""Flashcard decks and the oral exam drawn from one — pure, no I/O.
+
+A deck is what an import keeps of an Anki package: each card's question and answer as plain
+text, the deck path it belongs to (``Parent::Child``) and the images each side shows. A
+``DeckExam`` asks the cards of one subdeck in random order and puts a missed card back a few
+cards later, so the agent never has to remember the order or the score.
+"""
+from __future__ import annotations
+
+import dataclasses
+import random
+from collections.abc import Sequence
+
+SEPARATOR = "::"
+VERDICTS = ("correct", "partial", "incorrect")
+# A missed card comes back after this many other cards (or at the end of a shorter queue).
+RETRY_GAP = 3
+# How many times one card is asked at most, its first time included.
+MAX_ASKS = 3
+MAX_MISSED_LISTED = 10
+
+
+@dataclasses.dataclass(frozen=True)
+class Card:
+    id: str
+    deck: str
+    question: str
+    answer: str
+    # Media file names of the deck (``m3.png``) each side shows; an answer lists only its own.
+    question_images: tuple[str, ...] = ()
+    answer_images: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class Deck:
+    id: str
+    name: str
+    cards: tuple[Card, ...]
+    # Notes the import could not turn into spoken questions (image occlusion, empty cards).
+    skipped: int = 0
+
+    def subdecks(self) -> list[tuple[str, int]]:
+        """Every deck path with cards in it or below it, with that card count, sorted."""
+        counts: dict[str, int] = {}
+        for card in self.cards:
+            parts = card.deck.split(SEPARATOR)
+            for depth in range(1, len(parts) + 1):
+                path = SEPARATOR.join(parts[:depth])
+                counts[path] = counts.get(path, 0) + 1
+        return sorted(counts.items(), key=lambda item: item[0].casefold())
+
+    def cards_in(self, subdeck: str) -> list[Card] | None:
+        """The cards of ``subdeck`` and every deck below it; all cards for an empty path;
+        None when no deck has that path (compared without case)."""
+        wanted = subdeck.strip().casefold()
+        if not wanted:
+            return list(self.cards)
+        found = [
+            card for card in self.cards
+            if card.deck.casefold() == wanted or card.deck.casefold().startswith(wanted + SEPARATOR)
+        ]
+        return found or None
+
+
+@dataclasses.dataclass
+class _Progress:
+    asks: int = 0
+    verdict: str | None = None
+
+
+class DeckExam:
+    """The queue of one exam over a list of cards."""
+
+    def __init__(self, deck: Deck, cards: Sequence[Card], rng: random.Random) -> None:
+        self.deck = deck
+        self._cards = {card.id: card for card in cards}
+        self._queue = [card.id for card in cards]
+        rng.shuffle(self._queue)
+        self._progress = {card.id: _Progress() for card in cards}
+        # Cards drawn and not graded yet: only these accept a verdict.
+        self._awaiting: set[str] = set()
+        self._first_asks = 0
+
+    @property
+    def total(self) -> int:
+        return len(self._cards)
+
+    def next(self) -> tuple[Card, int, bool] | None:
+        """The next card, its position among first asks and whether it is a retry; None at the end."""
+        if not self._queue:
+            return None
+        card_id = self._queue.pop(0)
+        progress = self._progress[card_id]
+        retry = progress.asks > 0
+        progress.asks += 1
+        if not retry:
+            self._first_asks += 1
+        self._awaiting.add(card_id)
+        return self._cards[card_id], self._first_asks, retry
+
+    def grade(self, card_id: str, verdict: str) -> str:
+        """Record the verdict on a drawn card; a miss puts it back later. Returns text for the agent."""
+        if verdict not in VERDICTS:
+            return "The verdict must be one of: correct, partial or incorrect."
+        if card_id not in self._cards:
+            return f"Card {card_id} is not in this exam."
+        if card_id not in self._awaiting:
+            return f"Card {card_id} was not drawn or is already graded; call next_card."
+        self._awaiting.discard(card_id)
+        progress = self._progress[card_id]
+        progress.verdict = verdict
+        if verdict == "correct":
+            return "Graded."
+        if progress.asks >= MAX_ASKS:
+            return f"Graded; card {card_id} was asked {MAX_ASKS} times and will not come back."
+        self._queue.insert(min(RETRY_GAP, len(self._queue)), card_id)
+        return "Graded; this card will be asked again later."
+
+    @property
+    def remaining(self) -> int:
+        return len(self._queue)
+
+    def score(self) -> dict:
+        """The last verdict of every card, and the questions of the cards still missed."""
+        counts = {verdict: 0 for verdict in VERDICTS} | {"ungraded": 0}
+        missed: list[dict[str, str]] = []
+        for card_id, card in self._cards.items():
+            verdict = self._progress[card_id].verdict
+            counts[verdict or "ungraded"] += 1
+            if verdict in ("partial", "incorrect") and len(missed) < MAX_MISSED_LISTED:
+                missed.append({"card": card_id, "question": card.question})
+        return {"total": self.total, **counts, "missed": missed}
