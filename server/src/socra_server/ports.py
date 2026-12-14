@@ -75,13 +75,17 @@ class SocraToolbox(Protocol):
         """Import an Anki package; returns JSON text with the deck id and its subdecks."""
         ...
 
-    async def start_deck(self, deck: str, subdeck: str = "") -> str:
-        """Start an exam on an imported deck or one of its subdecks; returns JSON text."""
+    async def start_deck(
+        self, deck: str, subdeck: str = "", mode: str = "review", new_limit: int = 20,
+    ) -> str:
+        """Start an exam on an imported deck or one of its subdecks: ``review`` (due cards, then
+        up to ``new_limit`` new ones, scheduled) or ``cram`` (all cards, no schedule); returns JSON text."""
         ...
 
     async def next_card(self, skip: bool = False) -> str:
         """Draw the next card of the deck exam, or its score at the end; ``skip`` drops the
-        ungraded card drawn before instead of asking it again. Returns JSON text."""
+        ungraded card drawn before instead of asking it again. Returns JSON text; a finished
+        review session also reports ``due_tomorrow``."""
         ...
 
     async def search_transcript(self, query: str, limit: int) -> list[Any]:

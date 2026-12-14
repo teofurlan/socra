@@ -6,21 +6,29 @@ worker thread; the exam itself (order, retries, score) lives in ``domain.decks.D
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import json
 import logging
 import random
 import threading
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from socra_server.adapters.anki_package import AnkiPackageError, read_apkg
 from socra_server.adapters.deck_store import DeckStore
-from socra_server.domain.decks import Deck, DeckExam
+from socra_server.adapters.review_file import ReviewFile
+from socra_server.domain.decks import DEFAULT_NEW_LIMIT, MAX_NEW_LIMIT, Deck, DeckExam
+from socra_server.domain.spaced_repetition import SpacedRepetition
 
 logger = logging.getLogger(__name__)
 
 MAX_PACKAGE_BYTES = 512 * 1024 * 1024
 MAX_SUBDECKS_LISTED = 60
+MODES = ("review", "cram")
+# "Due tomorrow" counts the cards due within this long from now.
+DUE_SOON = timedelta(days=1)
 
 
 def _reply(status: str, **fields: object) -> str:
@@ -39,17 +47,42 @@ def _deck_id(path: Path) -> str:
     return digest.hexdigest()[:16]
 
 
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Run:
+    """What the exam in progress needs besides its queue."""
+
+    # Every card of the subdeck, asked or not, for the count of cards due soon.
+    card_ids: tuple[str, ...]
+    # The deck's schedules in review mode; None in cram mode, which never touches them.
+    reviews: ReviewFile | None
+
+
 class DeckSession:
-    def __init__(self, store: DeckStore | None = None, rng: random.Random | None = None) -> None:
+    def __init__(
+        self,
+        store: DeckStore | None = None,
+        rng: random.Random | None = None,
+        clock: Callable[[], datetime] | None = None,
+        scheduler: SpacedRepetition | None = None,
+    ) -> None:
+        """``clock`` returns the current time as an aware UTC datetime."""
         self.store = store or DeckStore()
         self._rng = rng or random.Random()
+        self._clock = clock or _utc_now
+        self._scheduler = scheduler or SpacedRepetition()
         self._exam: DeckExam | None = None
+        self._run: _Run | None = None
         # One import at a time, so two calls for the same file never write its folder together.
         self._importing = threading.Lock()
 
     def reset(self) -> None:
         """Forget the exam in progress (a new session starts without one)."""
         self._exam = None
+        self._run = None
 
     async def import_deck(self, path: str) -> str:
         text = path.strip().strip('"')
@@ -97,7 +130,14 @@ class DeckSession:
             more_subdecks=max(0, len(subdecks) - MAX_SUBDECKS_LISTED),
         )
 
-    async def start_deck(self, deck_id: str, subdeck: str = "") -> str:
+    async def start_deck(
+        self, deck_id: str, subdeck: str = "", mode: str = "review", new_limit: int = DEFAULT_NEW_LIMIT,
+    ) -> str:
+        """Start an exam. ``review`` asks the cards due now, then up to ``new_limit`` new ones, and
+        schedules what is answered; ``cram`` asks every card in random order and schedules nothing."""
+        mode = (mode or "review").strip().casefold()
+        if mode not in MODES:
+            return _error(f"Unknown mode {mode!r}; use review or cram.")
         deck = await asyncio.to_thread(self.store.load, deck_id.strip())
         if deck is None:
             return _error(f"No imported deck {deck_id!r}; call import_deck with the .apkg path first.")
@@ -105,8 +145,49 @@ class DeckSession:
         if cards is None:
             paths = [path for path, _ in deck.subdecks()][:MAX_SUBDECKS_LISTED]
             return _error(f"The deck has no subdeck {subdeck!r}. Its subdecks: {'; '.join(paths)}.")
-        self._exam = DeckExam(deck, cards, self._rng)
-        return _reply("started", deck=deck.id, subdeck=subdeck.strip() or None, cards=len(cards))
+        scope = subdeck.strip() or None
+        card_ids = tuple(card.id for card in cards)
+        if mode == "cram":
+            self._exam = DeckExam(deck, cards, self._rng)
+            self._run = _Run(card_ids, None)
+            return _reply("started", deck=deck.id, subdeck=scope, cards=len(cards), mode="cram")
+
+        reviews = ReviewFile(self.store.reviews_path(deck.id))
+        try:
+            schedules = await asyncio.to_thread(reviews.read)
+        except OSError as exc:
+            return _error(f"The review state of this deck could not be read: {exc.strerror or exc}")
+        now = self._clock()
+        limit = min(max(new_limit, 0), MAX_NEW_LIMIT)
+        queue = self._scheduler.study_queue(card_ids, schedules, now, limit)
+        order = [*queue.due, *queue.new]
+        if not order:
+            self._exam = None
+            self._run = None
+            return self._nothing_due(deck, scope, card_ids, schedules)
+        by_id = {card.id: card for card in cards}
+        self._exam = DeckExam(deck, [by_id[card_id] for card_id in order], self._rng, order=order)
+        self._run = _Run(card_ids, reviews)
+        return _reply(
+            "started", deck=deck.id, subdeck=scope, cards=len(order), mode="review",
+            due=len(queue.due), new=len(queue.new),
+        )
+
+    def _nothing_due(self, deck: Deck, scope: str | None, card_ids: tuple[str, ...], schedules: dict) -> str:
+        upcoming = []
+        for card_id in card_ids:
+            if card_id in schedules:
+                try:
+                    upcoming.append(self._scheduler.due_at(schedules[card_id]))
+                except ValueError:
+                    pass
+        new_cards = sum(1 for card_id in card_ids if card_id not in schedules)
+        return _reply(
+            "nothing_due", deck=deck.id, subdeck=scope, cards=len(card_ids), new_cards=new_cards,
+            next_due=min(upcoming).isoformat() if upcoming else None,
+            message="No card is due now. Offer to ask all of its cards with start_deck mode=\"cram\" "
+                    "(that does not change the schedule).",
+        )
 
     async def next_card(self, skip: bool = False) -> str:
         exam = self._exam
@@ -114,7 +195,13 @@ class DeckSession:
             return _reply("no_exam", message="No deck exam is running; call start_deck first.")
         drawn = exam.next(skip=skip)
         if drawn is None:
-            return _reply("finished", score=exam.score())
+            fields = {}
+            run = self._run
+            if run is not None and run.reviews is not None:
+                due_tomorrow = await self._due_soon(run)
+                if due_tomorrow is not None:
+                    fields["due_tomorrow"] = due_tomorrow
+            return _reply("finished", score=exam.score(), **fields)
         card, position, retry = drawn
         return _reply(
             "card", card=card.id, position=position, total=exam.total, retry=retry,
@@ -123,12 +210,40 @@ class DeckSession:
             answer_images=[f"deck:{exam.deck.id}/{name}" for name in card.answer_images],
         )
 
-    def grade(self, card_id: str, verdict: str) -> tuple[bool, str]:
-        """Grade a drawn card: (accepted, text for the agent). A refused verdict changes nothing."""
+    async def _due_soon(self, run: _Run) -> int | None:
+        """How many cards of the subdeck are due within a day from now, the ones just reviewed
+        included; None when the review state cannot be read."""
+        assert run.reviews is not None
+        try:
+            schedules = await asyncio.to_thread(run.reviews.read)
+        except OSError:
+            logger.warning("The review state could not be read for the cards due tomorrow", exc_info=True)
+            return None
+        return self._scheduler.count_due_by(run.card_ids, schedules, self._clock() + DUE_SOON)
+
+    async def grade(self, card_id: str, verdict: str) -> tuple[bool, str]:
+        """Grade a drawn card: (accepted, text for the agent). A refused verdict changes nothing.
+
+        In review mode the first accepted grade of a card in this exam also reschedules it; a
+        re-ask after a miss is practice inside the session and leaves the schedule alone."""
         exam = self._exam
         if exam is None:
             return False, "No deck exam is running, so the card was not graded."
-        refusal = exam.refusal(card_id.strip(), verdict)
+        card_id = card_id.strip()
+        refusal = exam.refusal(card_id, verdict)
         if refusal is not None:
             return False, refusal
-        return True, exam.grade(card_id.strip(), verdict)
+        first = not exam.was_graded(card_id)
+        text = exam.grade(card_id, verdict)
+        run = self._run
+        if first and run is not None and run.reviews is not None:
+            try:
+                await asyncio.to_thread(self._schedule, run.reviews, card_id, verdict, self._clock())
+            except Exception:
+                logger.exception("Saving the schedule of card %s failed", card_id)
+                text += " The schedule of this card could not be saved."
+        return True, text
+
+    def _schedule(self, reviews: ReviewFile, card_id: str, verdict: str, now: datetime) -> None:
+        schedule = self._scheduler.review(reviews.read().get(card_id), verdict, now)
+        reviews.update(card_id, schedule)

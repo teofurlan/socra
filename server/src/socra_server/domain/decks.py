@@ -18,6 +18,9 @@ RETRY_GAP = 3
 # How many times one card is asked at most, its first time included.
 MAX_ASKS = 3
 MAX_MISSED_LISTED = 10
+# New cards a review session adds to the due ones, by default and at most.
+DEFAULT_NEW_LIMIT = 20
+MAX_NEW_LIMIT = 200
 
 
 @dataclasses.dataclass(frozen=True)
@@ -71,11 +74,20 @@ class _Progress:
 class DeckExam:
     """The queue of one exam over a list of cards."""
 
-    def __init__(self, deck: Deck, cards: Sequence[Card], rng: random.Random) -> None:
+    def __init__(
+        self, deck: Deck, cards: Sequence[Card], rng: random.Random, order: Sequence[str] | None = None,
+    ) -> None:
+        """``order`` lists the card ids in the order to ask them (each card exactly once);
+        without it the cards are shuffled with ``rng``."""
         self.deck = deck
         self._cards = {card.id: card for card in cards}
         self._queue = [card.id for card in cards]
-        rng.shuffle(self._queue)
+        if order is None:
+            rng.shuffle(self._queue)
+        else:
+            if len(order) != len(self._cards) or set(order) != set(self._cards):
+                raise ValueError("The order must list every card of the exam exactly once.")
+            self._queue = list(order)
         self._progress = {card.id: _Progress() for card in cards}
         # Cards drawn and not graded yet: only these accept a verdict.
         self._awaiting: set[str] = set()
@@ -115,6 +127,11 @@ class DeckExam:
         if card_id not in self._awaiting:
             return f"Card {card_id} was not drawn or is already graded; call next_card."
         return None
+
+    def was_graded(self, card_id: str) -> bool:
+        """Whether this card already got a verdict in this exam (a re-ask after a miss has)."""
+        progress = self._progress.get(card_id)
+        return progress is not None and progress.verdict is not None
 
     def grade(self, card_id: str, verdict: str) -> str:
         """Record the verdict on a drawn card; a miss puts it back later. Returns text for the agent."""
