@@ -141,6 +141,8 @@ class FakeLoader:
 def isolated_preferences(tmp_path_factory, monkeypatch):
     """Keep every page server off the user's real preferences file."""
     monkeypatch.setenv("SOCRA_PREFERENCES_FILE", str(tmp_path_factory.mktemp("prefs") / "preferences.json"))
+    # Imported Anki decks too: an AgentApp builds a deck store by default.
+    monkeypatch.setenv("SOCRA_DECKS_DIR", str(tmp_path_factory.mktemp("decks")))
 
 
 @pytest.fixture(autouse=True)

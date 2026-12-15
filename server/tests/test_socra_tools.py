@@ -51,7 +51,7 @@ def test_specs_for_a_mode_are_exactly_the_tools_it_lists():
     ]
     assert {s.id for s in specs_for(get_mode("exam"))} == {
         "switch_mode", "search_transcript", "record_exam_result", "scene_guide", "present", "clear_scene",
-        "point_at", "show_result", "replay_step",
+        "point_at", "show_result", "replay_step", "import_deck", "start_deck", "next_card",
     }
 
 

@@ -419,6 +419,8 @@ async def test_open_in_a_mode_appends_its_instructions_and_exposes_socra_tools(t
     # Socra's own tools are pre-approved: they must not raise an Allow / Deny prompt.
     assert sorted(options.allowed_tools) == [
         "mcp__socra__clear_scene",
+        "mcp__socra__import_deck",
+        "mcp__socra__next_card",
         "mcp__socra__point_at",
         "mcp__socra__present",
         "mcp__socra__record_exam_result",
@@ -426,6 +428,7 @@ async def test_open_in_a_mode_appends_its_instructions_and_exposes_socra_tools(t
         "mcp__socra__scene_guide",
         "mcp__socra__search_transcript",
         "mcp__socra__show_result",
+        "mcp__socra__start_deck",
         "mcp__socra__switch_mode",
     ]
 
