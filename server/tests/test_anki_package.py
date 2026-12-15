@@ -635,3 +635,27 @@ def test_images_that_fail_to_unpack_still_use_up_the_scan_budget(tmp_path, monke
 
     # A failed unpack costs as much as the largest image it could have been: the fourth crosses 350.
     assert len(unpacked) == 4
+
+
+def test_valid_zstd_images_over_the_per_image_limit_still_use_up_the_scan_budget(tmp_path, monkeypatch):
+    from socra_server.adapters import anki_package
+
+    package = Package(decks={1: "Default"})
+    # Each member is valid zstd (the builder compresses media) that unpacks past MAX_IMAGE_BYTES.
+    package.media = [(f"p{i}.png", b"A" * 1000) for i in range(10)]
+    for number in range(10):
+        package.note(number + 1, BASIC, [f'Q{number} <img src="p{number}.png">', "Yes"], 1)
+    path = write_apkg(package, tmp_path / "oversized.apkg")
+    monkeypatch.setattr(anki_package, "MAX_IMAGE_BYTES", 100)
+    monkeypatch.setattr(anki_package, "MAX_MEDIA_SCAN_BYTES", 350)
+    unpacked = []
+    real = anki_package._image
+    monkeypatch.setattr(
+        anki_package, "_image", lambda *args: unpacked.append(args[1]) or real(*args)
+    )
+
+    with pytest.raises(AnkiPackageError, match="images"):
+        read_apkg(path)
+
+    # Each refused unpack costs MAX_IMAGE_BYTES: the fourth crosses 350 and the rest are never tried.
+    assert len(unpacked) == 4
