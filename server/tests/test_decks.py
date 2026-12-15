@@ -284,3 +284,16 @@ def test_a_card_that_is_never_graded_is_still_given_up_on():
         assert draws < 100
 
     assert draws == MAX_DRAWS and exam.score()["ungraded"] == 1
+
+
+def test_a_card_graded_wrong_on_its_last_draw_does_not_come_back():
+    deck = _deck("A")
+    exam = DeckExam(deck, deck.cards, random.Random(0))
+    for _ in range(MAX_DRAWS - 1):
+        assert exam.next() is not None
+    drawn = exam.next()
+    assert drawn is not None
+
+    exam.grade(drawn[0].id, "incorrect")
+
+    assert exam.next() is None

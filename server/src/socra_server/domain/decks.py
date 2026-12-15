@@ -204,8 +204,8 @@ class DeckExam:
         progress.graded += 1
         if verdict == "correct":
             return "Graded."
-        if progress.graded >= MAX_ASKS:
-            return f"Graded; card {card_id} was asked {MAX_ASKS} times and will not come back."
+        if progress.graded >= MAX_ASKS or progress.asks >= MAX_DRAWS:
+            return f"Graded; card {card_id} was asked {progress.asks} times and will not come back."
         self._queue.insert(min(RETRY_GAP, len(self._queue)), card_id)
         return "Graded; this card will be asked again later."
 

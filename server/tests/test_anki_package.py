@@ -605,3 +605,33 @@ def test_images_within_the_scan_budget_still_import(tmp_path, monkeypatch):
     contents = read_apkg(write_apkg(package, tmp_path / "within.apkg"))
 
     assert [c.question for c in contents.cards] == ["Kept?"]
+
+
+def test_images_that_fail_to_unpack_still_use_up_the_scan_budget(tmp_path, monkeypatch):
+    from socra_server.adapters import anki_package
+
+    package = Package(decks={1: "Default"})
+    package.media = [(f"p{i}.png", b"png") for i in range(10)]
+    for number in range(10):
+        package.note(number + 1, BASIC, [f'Q{number} <img src="p{number}.png">', "Yes"], 1)
+    path = write_apkg(package, tmp_path / "broken.apkg")
+    with zipfile.ZipFile(path) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    for index in range(10):
+        members[str(index)] = b"\x28\xb5\x2f\xfd" + b"not really zstd"
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    monkeypatch.setattr(anki_package, "MAX_IMAGE_BYTES", 100)
+    monkeypatch.setattr(anki_package, "MAX_MEDIA_SCAN_BYTES", 350)
+    unpacked = []
+    real = anki_package._image
+    monkeypatch.setattr(
+        anki_package, "_image", lambda *args: unpacked.append(args[1]) or real(*args)
+    )
+
+    with pytest.raises(AnkiPackageError, match="images"):
+        read_apkg(path)
+
+    # A failed unpack costs as much as the largest image it could have been: the fourth crosses 350.
+    assert len(unpacked) == 4

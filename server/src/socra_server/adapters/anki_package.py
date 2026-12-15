@@ -206,12 +206,15 @@ def _readable_media(package: zipfile.ZipFile, wanted: dict[int, str], names: set
     scanned = 0
     for index, renamed in wanted.items():
         data = _image(package, index, names)
+        # A member that fails to unpack may have cost up to a whole image of work: charge that.
         if data is None:
-            continue
-        scanned += len(data)
+            scanned += MAX_IMAGE_BYTES if str(index) in names else 0
+        else:
+            scanned += len(data)
         if scanned > MAX_MEDIA_SCAN_BYTES:
             raise AnkiPackageError("The deck's images are larger than Socra accepts.")
-        readable.add(renamed)
+        if data is not None:
+            readable.add(renamed)
     return readable
 
 
