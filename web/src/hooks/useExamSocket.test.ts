@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useExamSocket } from './useExamSocket'
-import { STORAGE_KEY_MODE, STORAGE_KEY_VOICE } from '@/lib/storage'
+import { STORAGE_KEY_MODE, STORAGE_KEY_SPEAKING_SPEED, STORAGE_KEY_SPEAKING_SPEED_PENDING, STORAGE_KEY_VOICE } from '@/lib/storage'
 
 class MockWebSocket {
   static instances: MockWebSocket[] = []
@@ -454,7 +454,11 @@ describe('useExamSocket', () => {
     act(() => {
       ws.simulateOpen()
     })
-    expect(ws.sent()).toEqual([{ type: 'mode', mode: 'auto' }, { type: 'voice' }])
+    expect(ws.sent()).toEqual([
+      { type: 'mode', mode: 'auto' },
+      { type: 'voice' },
+      { type: 'speaking_speed' },
+    ])
   })
 
   it('sends { type: "voice", voice: "dora" } on open when dora is stored', () => {
@@ -464,7 +468,167 @@ describe('useExamSocket', () => {
     act(() => {
       ws.simulateOpen()
     })
-    expect(ws.sent()).toEqual([{ type: 'mode', mode: 'auto' }, { type: 'voice', voice: 'dora' }])
+    expect(ws.sent()).toEqual([
+      { type: 'mode', mode: 'auto' },
+      { type: 'voice', voice: 'dora' },
+      { type: 'speaking_speed' },
+    ])
+  })
+
+  it('does not resend the cached speed on open: only queries, and still shows the cache', () => {
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, 'relaxed')
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    expect(result.current.speakingSpeed).toBe('relaxed')
+    expect(ws.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(ws.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+  })
+
+  // The speed is never PUT to /api/preferences; storage.test.ts pins that at the source.
+  it('sends a chosen speed and caches it', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+
+    act(() => result.current.setSpeakingSpeed('slow'))
+
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('slow')
+    expect(result.current.speakingSpeed).toBe('slow')
+    expect(ws.sent()).toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+  })
+
+  it('reconnect without a pending choice only queries, even when localStorage holds an older speed', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const first = MockWebSocket.instances[0]
+    act(() => first.simulateOpen())
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, 'relaxed')
+
+    act(() => first.close())
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = MockWebSocket.instances[1]
+    act(() => reconnected.simulateOpen())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(reconnected.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+    expect(result.current).toBeTruthy()
+  })
+
+  it('sends a choice made while disconnected when the socket reconnects', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const first = MockWebSocket.instances[0]
+    act(() => first.simulateOpen())
+    act(() => first.close())
+
+    act(() => result.current.setSpeakingSpeed('relaxed'))
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = MockWebSocket.instances[1]
+    act(() => reconnected.simulateOpen())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+  })
+
+  it('a confirming reply clears the pending choice so the next reconnect only queries', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const first = MockWebSocket.instances[0]
+    act(() => first.simulateOpen())
+    act(() => result.current.setSpeakingSpeed('slow'))
+    act(() => first.simulateMessage({ type: 'speaking_speed', speed: 'slow' }))
+
+    act(() => first.close())
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = MockWebSocket.instances[1]
+    act(() => reconnected.simulateOpen())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(reconnected.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+  })
+
+  it('ignores a stale reply that differs from a pending choice', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    act(() => result.current.setSpeakingSpeed('slow'))
+
+    act(() => ws.simulateMessage({ type: 'speaking_speed', speed: 'relaxed' }))
+    expect(result.current.speakingSpeed).toBe('slow')
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('slow')
+
+    act(() => ws.simulateMessage({ type: 'speaking_speed', speed: 'slow' }))
+    expect(result.current.speakingSpeed).toBe('slow')
+  })
+
+  it('caches a server reply in localStorage', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    act(() => ws.simulateMessage({ type: 'speaking_speed', speed: 'relaxed' }))
+    expect(result.current.speakingSpeed).toBe('relaxed')
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('relaxed')
+  })
+
+  it('setSpeakingSpeed stores and updates local state in mock mode', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: true }))
+
+    act(() => {
+      result.current.setSpeakingSpeed('slow')
+    })
+
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('slow')
+    expect(result.current.speakingSpeed).toBe('slow')
+    expect(MockWebSocket.instances).toHaveLength(0)
+  })
+
+  it('queries speaking speed without overwriting server when unset and syncs from server reply', () => {
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+
+    expect(ws.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(ws.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'normal' })
+
+    act(() => ws.simulateMessage({ type: 'speaking_speed', speed: 'slow' }))
+    expect(result.current.speakingSpeed).toBe('slow')
+  })
+
+  it('keeps an unconfirmed choice across a page reload and resends it', () => {
+    const first = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws1 = MockWebSocket.instances[0]
+    act(() => ws1.simulateOpen())
+    act(() => ws1.close())
+    act(() => first.result.current.setSpeakingSpeed('slow'))
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBe('slow')
+    first.unmount()
+
+    const second = renderHook(() => useExamSocket({ forceMock: false }))
+    const ws2 = MockWebSocket.instances[MockWebSocket.instances.length - 1]
+    act(() => ws2.simulateOpen())
+    expect(ws2.sent()).toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+
+    act(() => ws2.simulateMessage({ type: 'speaking_speed', speed: 'relaxed' }))
+    expect(second.result.current.speakingSpeed).toBe('slow')
+    act(() => ws2.simulateMessage({ type: 'speaking_speed', speed: 'slow' }))
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBeNull()
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('slow')
+  })
+
+  it('preserves chosen speaking speed across reconnect when localStorage is blocked', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    const { result } = renderHook(() => useExamSocket({ forceMock: false }))
+    const first = MockWebSocket.instances[0]
+    act(() => first.simulateOpen())
+
+    act(() => result.current.setSpeakingSpeed('slow'))
+    expect(result.current.speakingSpeed).toBe('slow')
+
+    act(() => first.close())
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = MockWebSocket.instances[1]
+    act(() => reconnected.simulateOpen())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+    expect(result.current.speakingSpeed).toBe('slow')
   })
 
   it('updates voices when receiving a voices message', () => {

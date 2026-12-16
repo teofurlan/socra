@@ -15,6 +15,68 @@ def test_store_reads_empty_when_missing_or_corrupt(tmp_path):
     assert store.read() == {}
     (tmp_path / "prefs.json").write_text("{not json")
     assert store.read() == {}
+    (tmp_path / "prefs.json").write_bytes(b"\xff\xfe\x00{")
+    assert store.read() == {}
+
+
+def test_two_stores_on_one_path_do_not_lose_each_others_update(tmp_path):
+    import threading
+
+    path = tmp_path / "prefs.json"
+    first = PreferencesFile(path)
+    second = PreferencesFile(path)
+    reading = threading.Event()
+    resume = threading.Event()
+    real_read = first.read
+
+    def paused_read():
+        prefs = real_read()
+        reading.set()
+        assert resume.wait(timeout=5)
+        return prefs
+
+    class ObservedLock:
+        """Records whether the second update found the lock already held."""
+
+        def __init__(self, real):
+            self.real = real
+            self.attempted = threading.Event()
+            self.contended = False
+
+        def __enter__(self):
+            acquired = self.real.acquire(blocking=False)
+            self.contended = not acquired
+            self.attempted.set()
+            if not acquired:
+                self.real.acquire()
+            return self
+
+        def __exit__(self, *exc):
+            self.real.release()
+
+    first.read = paused_read  # type: ignore[method-assign]
+    second._lock = ObservedLock(second._lock)  # type: ignore[assignment]
+    t1 = threading.Thread(target=lambda: first.update({"a": "1"}))
+    t2 = threading.Thread(target=lambda: second.update({"b": "2"}))
+    t1.start()
+    try:
+        assert reading.wait(timeout=5)
+        t2.start()
+        # The first update holds its lock while paused, so the order below comes
+        # from the lock itself; the timeouts only catch a hang.
+        assert second._lock.attempted.wait(timeout=5)
+        if not second._lock.contended:
+            # Separate locks: let the second update finish inside the first's
+            # read-modify-write, so the first then overwrites it.
+            t2.join(timeout=5)
+    finally:
+        resume.set()
+        t1.join(timeout=5)
+        if t2.ident is not None:
+            t2.join(timeout=5)
+    assert not t1.is_alive() and not t2.is_alive()
+    assert second._lock.contended, "the second update did not wait for the first"
+    assert PreferencesFile(path).read() == {"a": "1", "b": "2"}
 
 
 def test_store_merges_updates_and_null_deletes(tmp_path):
@@ -218,3 +280,44 @@ async def test_deeply_nested_body_gets_400(dist, tmp_path):
             "Content-Type": "application/json", "Origin": f"http://localhost:{port}",
         })
         assert head.startswith("HTTP/1.1 400"), head
+
+
+@pytest.mark.asyncio
+async def test_speaking_speed_preference_put_reaches_piper_tts(dist, tmp_path, monkeypatch):
+    from socra_server.adapters.piper_tts import PiperTTS
+
+    class RecordingVoice:
+        def __init__(self) -> None:
+            self.scales: list[float] = []
+
+        def synthesize_wav(self, text, wav_file, syn_config=None) -> None:
+            self.scales.append(syn_config.length_scale)
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(22050)
+            wav_file.writeframes(b"\x00\x00" * 10)
+
+    monkeypatch.delenv("SOCRA_TTS_LENGTH_SCALE", raising=False)
+    prefs_path = tmp_path / "prefs.json"
+    glossary = tmp_path / "terms.json"
+    glossary.write_text('{"version": 1, "terms": {}}', encoding="utf-8")
+    voice = RecordingVoice()
+    tts = PiperTTS(
+        voice_loader=lambda _spec: voice,
+        glossary_path=glossary,
+        preferences=PreferencesFile(prefs_path),
+    )
+    tts.load()
+
+    async with serve_page(dist=dist, port=0, preferences=PreferencesFile(prefs_path)) as server:
+        port = server.sockets[0].getsockname()[1]
+        tts.synthesize("first")
+        for speed in ("relaxed", "slow", "normal"):
+            body = json.dumps({"socra_speaking_speed": speed}).encode()
+            head, _ = await _request(port, "PUT", "/api/preferences", body, {
+                "Content-Type": "application/json", "Origin": f"http://localhost:{port}",
+            })
+            assert head.startswith("HTTP/1.1 200"), head
+            tts.synthesize(speed)
+
+    assert voice.scales == [1.0, 1.15, 1.3, 1.0]

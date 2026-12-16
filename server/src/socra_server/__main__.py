@@ -23,6 +23,7 @@ from socra_server.adapters.browser import launch_page
 from socra_server.adapters.claude_code_agent import ClaudeCodeBackend
 from socra_server.adapters.folder_dialog import pick_folder
 from socra_server.adapters.pi_agent import PiBackend
+from socra_server.adapters.preferences_file import PreferencesFile
 from socra_server.adapters.transcript_store import TranscriptStore
 from socra_server.agent_app import AgentApp
 from socra_server.agent_registry import BackendRegistry
@@ -116,9 +117,12 @@ def agent_backends() -> list[AgentBackend]:
     return [ClaudeCodeBackend(), PiBackend()]
 
 
-def _build_apps(loop: asyncio.AbstractEventLoop) -> tuple[ExamApp, AgentApp, ModelLoader]:
+def _build_apps(
+    loop: asyncio.AbstractEventLoop, *, preferences: PreferencesFile | None = None
+) -> tuple[ExamApp, AgentApp, ModelLoader]:
     """Wire exam and agent mode to one model loader; each page has its own channel."""
-    loader = ModelLoader()
+    prefs = PreferencesFile() if preferences is None else preferences
+    loader = ModelLoader(preferences=prefs)
     loader.attach_loop(loop)
     exam = ExamApp(channel=PageChannel(), loader=loader)
     transcripts = TranscriptStore()

@@ -1,5 +1,10 @@
 import type { TurnMode } from '@/types/exam'
 import type { AgentSelection } from '@/types/agent'
+import {
+  DEFAULT_SPEAKING_SPEED,
+  isSpeakingSpeed,
+  type SpeakingSpeed,
+} from '@/types/voice'
 import { sharePreference } from '@/lib/preferences'
 import { STORAGE_KEY_THEME } from '@/lib/theme'
 import {
@@ -213,8 +218,70 @@ export function setStoredReviewDictation(review: boolean): void {
 }
 
 /**
+ * The speaking speed travels only over the WebSocket, and the server is its
+ * only writer. localStorage just caches the last chosen or confirmed value so
+ * the first render shows it before the server answers.
+ */
+export const STORAGE_KEY_SPEAKING_SPEED = 'socra_speaking_speed'
+
+export function getSavedSpeakingSpeed(): SpeakingSpeed | null {
+  try {
+    const item = window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)
+    if (isSpeakingSpeed(item)) return item
+  } catch (err) {
+    console.warn('Failed to read speaking speed from localStorage:', err)
+  }
+  return null
+}
+
+export function getStoredSpeakingSpeed(): SpeakingSpeed {
+  return getSavedSpeakingSpeed() ?? DEFAULT_SPEAKING_SPEED
+}
+
+export function setStoredSpeakingSpeed(speed: SpeakingSpeed): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, speed)
+  } catch (err) {
+    console.warn('Failed to write speaking speed to localStorage:', err)
+  }
+}
+
+/**
+ * A choice the server has not confirmed yet. It lives apart from the confirmed
+ * cache so a reload can resend it, while a merely cached value is never resent.
+ */
+export const STORAGE_KEY_SPEAKING_SPEED_PENDING = 'socra_speaking_speed_pending'
+
+export function getPendingSpeakingSpeed(): SpeakingSpeed | null {
+  try {
+    const item = window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)
+    if (isSpeakingSpeed(item)) return item
+  } catch (err) {
+    console.warn('Failed to read pending speaking speed from localStorage:', err)
+  }
+  return null
+}
+
+export function setPendingSpeakingSpeed(speed: SpeakingSpeed): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED_PENDING, speed)
+  } catch (err) {
+    console.warn('Failed to write pending speaking speed to localStorage:', err)
+  }
+}
+
+export function clearPendingSpeakingSpeed(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)
+  } catch (err) {
+    console.warn('Failed to clear pending speaking speed from localStorage:', err)
+  }
+}
+
+/**
  * Preferences kept by the Socra server for every page origin (#27). The
  * microphone stays per origin: browsers give each origin its own device ids.
+ * The speaking speed is not listed: it travels only over the WebSocket.
  */
 export const SHARED_PREFERENCE_KEYS: readonly string[] = [
   STORAGE_KEY_MODE,

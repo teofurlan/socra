@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useAgentSocket } from './useAgentSocket'
 import { FakeAudioContext, FakeWebSocket } from '@/test/fakeSocket'
-import { STORAGE_KEY_VOICE } from '@/lib/storage'
+import { STORAGE_KEY_SPEAKING_SPEED, STORAGE_KEY_SPEAKING_SPEED_PENDING, STORAGE_KEY_VOICE } from '@/lib/storage'
 
 describe('useAgentSocket', () => {
   const originalWebSocket = globalThis.WebSocket
@@ -35,7 +35,11 @@ describe('useAgentSocket', () => {
 
     expect(ws.url).toBe('ws://localhost:8766/ws/agent')
     expect(result.current.state.connectionStatus).toBe('connected')
-    expect(ws.sent()).toEqual([{ type: 'agent_hello' }, { type: 'voice' }])
+    expect(ws.sent()).toEqual([
+      { type: 'agent_hello' },
+      { type: 'voice' },
+      { type: 'speaking_speed' },
+    ])
   })
 
   it('connects to the WebSocket port the server put in the page URL', () => {
@@ -56,7 +60,7 @@ describe('useAgentSocket', () => {
       result.current.sendAudio('AAAA')
     })
 
-    expect(ws.sent().slice(2)).toEqual([
+    expect(ws.sent().slice(3)).toEqual([
       { type: 'turn_audio', format: 'wav', data: 'UklGRg==', review: true },
       { type: 'turn_audio', format: 'wav', data: 'AAAA' },
     ])
@@ -80,7 +84,7 @@ describe('useAgentSocket', () => {
       result.current.interrupt()
     })
 
-    expect(ws.sent().slice(2)).toEqual([
+    expect(ws.sent().slice(3)).toEqual([
       { type: 'pick_folder' },
       { type: 'start_agent', backend: 'claude-code', model: 'opus', cwd: 'C:\\work' },
       { type: 'turn_text', text: 'list the files' },
@@ -100,7 +104,7 @@ describe('useAgentSocket', () => {
       result.current.answerModeSwitch('exam', true)
     })
 
-    expect(ws.sent().slice(2)).toEqual([
+    expect(ws.sent().slice(3)).toEqual([
       { type: 'switch_mode', mode: 'mentor' },
       { type: 'mode_switch_response', mode: 'exam', allow: true },
     ])
@@ -382,7 +386,11 @@ describe('useAgentSocket', () => {
 
     act(() => FakeWebSocket.latest().open())
     expect(result.current.state.connectionStatus).toBe('connected')
-    expect(FakeWebSocket.latest().sent()).toEqual([{ type: 'agent_hello' }, { type: 'voice' }])
+    expect(FakeWebSocket.latest().sent()).toEqual([
+      { type: 'agent_hello' },
+      { type: 'voice' },
+      { type: 'speaking_speed' },
+    ])
   })
 
   it('on a page pinned to its server with ?ws, gives up once that server is gone', () => {
@@ -430,13 +438,141 @@ describe('useAgentSocket', () => {
 
   it('sends { type: "voice" } on open with nothing stored', () => {
     const { ws } = connected()
-    expect(ws.sent()).toEqual([{ type: 'agent_hello' }, { type: 'voice' }])
+    expect(ws.sent()).toEqual([
+      { type: 'agent_hello' },
+      { type: 'voice' },
+      { type: 'speaking_speed' },
+    ])
   })
 
   it('sends { type: "voice", voice: "dora" } on open when dora is stored', () => {
     window.localStorage.setItem(STORAGE_KEY_VOICE, 'dora')
     const { ws } = connected()
-    expect(ws.sent()).toEqual([{ type: 'agent_hello' }, { type: 'voice', voice: 'dora' }])
+    expect(ws.sent()).toEqual([
+      { type: 'agent_hello' },
+      { type: 'voice', voice: 'dora' },
+      { type: 'speaking_speed' },
+    ])
+  })
+
+  it('does not resend the cached speed on open: only queries, and still shows the cache', () => {
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, 'slow')
+    const { result, ws } = connected()
+    expect(result.current.speakingSpeed).toBe('slow')
+    expect(ws.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(ws.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+  })
+
+  // The speed is never PUT to /api/preferences; storage.test.ts pins that at the source.
+  it('sends a chosen speed and caches it', () => {
+    const { result, ws } = connected()
+
+    act(() => result.current.setSpeakingSpeed('relaxed'))
+
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('relaxed')
+    expect(result.current.speakingSpeed).toBe('relaxed')
+    expect(ws.sent()).toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+  })
+
+  it('reconnect without a pending choice only queries, even when localStorage holds an older speed', () => {
+    const { ws } = connected()
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, 'relaxed')
+
+    act(() => ws.drop())
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = FakeWebSocket.latest()
+    act(() => reconnected.open())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(reconnected.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+  })
+
+  it('sends a choice made while disconnected when the socket reconnects', () => {
+    const { result, ws } = connected()
+    act(() => ws.drop())
+
+    act(() => result.current.setSpeakingSpeed('relaxed'))
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = FakeWebSocket.latest()
+    act(() => reconnected.open())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed', speed: 'relaxed' })
+  })
+
+  it('keeps an unconfirmed choice across a page reload and resends it', () => {
+    const first = connected()
+    act(() => first.ws.drop())
+    act(() => first.result.current.setSpeakingSpeed('slow'))
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBe('slow')
+    first.unmount()
+
+    const second = connected()
+    expect(second.ws.sent()).toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+
+    act(() => second.ws.receive({ type: 'speaking_speed', speed: 'relaxed' }))
+    expect(second.result.current.speakingSpeed).toBe('slow')
+    act(() => second.ws.receive({ type: 'speaking_speed', speed: 'slow' }))
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBeNull()
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('slow')
+  })
+
+  it('a confirming reply clears the pending choice so the next reconnect only queries', () => {
+    const { result, ws } = connected()
+    act(() => result.current.setSpeakingSpeed('slow'))
+    act(() => ws.receive({ type: 'speaking_speed', speed: 'slow' }))
+
+    act(() => ws.drop())
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = FakeWebSocket.latest()
+    act(() => reconnected.open())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(reconnected.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+  })
+
+  it('ignores a stale reply that differs from a pending choice', () => {
+    const { result, ws } = connected()
+    act(() => result.current.setSpeakingSpeed('slow'))
+
+    act(() => ws.receive({ type: 'speaking_speed', speed: 'relaxed' }))
+    expect(result.current.speakingSpeed).toBe('slow')
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('slow')
+
+    act(() => ws.receive({ type: 'speaking_speed', speed: 'slow' }))
+    expect(result.current.speakingSpeed).toBe('slow')
+  })
+
+  it('caches a server reply in localStorage', () => {
+    const { result, ws } = connected()
+    act(() => ws.receive({ type: 'speaking_speed', speed: 'relaxed' }))
+    expect(result.current.speakingSpeed).toBe('relaxed')
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('relaxed')
+  })
+
+  it('queries speaking speed without overwriting server when unset and syncs from server reply', () => {
+    const { result, ws } = connected()
+    expect(ws.sent()).toContainEqual({ type: 'speaking_speed' })
+    expect(ws.sent()).not.toContainEqual({ type: 'speaking_speed', speed: 'normal' })
+
+    act(() => ws.receive({ type: 'speaking_speed', speed: 'slow' }))
+    expect(result.current.speakingSpeed).toBe('slow')
+  })
+
+  it('preserves chosen speaking speed across reconnect when localStorage is blocked', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    const { result, ws } = connected()
+
+    act(() => result.current.setSpeakingSpeed('slow'))
+    expect(result.current.speakingSpeed).toBe('slow')
+
+    act(() => ws.drop())
+    act(() => vi.advanceTimersByTime(500))
+    const reconnected = FakeWebSocket.latest()
+    act(() => reconnected.open())
+
+    expect(reconnected.sent()).toContainEqual({ type: 'speaking_speed', speed: 'slow' })
+    expect(result.current.speakingSpeed).toBe('slow')
   })
 
   it('updates voices when receiving a voices message', () => {
@@ -480,7 +616,7 @@ describe('useAgentSocket', () => {
 
     act(() => result.current.sendAudioPartial('UklGRg=='))
 
-    expect(ws.sent().slice(2)).toEqual([{ type: 'turn_audio_partial', format: 'wav', data: 'UklGRg==' }])
+    expect(ws.sent().slice(3)).toEqual([{ type: 'turn_audio_partial', format: 'wav', data: 'UklGRg==' }])
   })
 
   it('exposes the provisional transcript the server sends and clears it with the final', () => {

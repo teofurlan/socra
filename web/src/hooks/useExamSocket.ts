@@ -7,9 +7,24 @@ import type {
   TurnMode,
   WalkthroughAction,
 } from '@/types/exam'
-import { EMPTY_VOICE_CATALOG, type VoiceCatalog } from '@/types/voice'
+import {
+  EMPTY_VOICE_CATALOG,
+  isSpeakingSpeed,
+  type SpeakingSpeed,
+  type VoiceCatalog,
+} from '@/types/voice'
 import { examReducer, initialExamState } from '@/state/examReducer'
-import { getStoredTurnMode, setStoredTurnMode, getStoredVoice, setStoredVoice } from '@/lib/storage'
+import {
+  getPendingSpeakingSpeed,
+  getStoredSpeakingSpeed,
+  setPendingSpeakingSpeed,
+  clearPendingSpeakingSpeed,
+  getStoredTurnMode,
+  getStoredVoice,
+  setStoredSpeakingSpeed,
+  setStoredTurnMode,
+  setStoredVoice,
+} from '@/lib/storage'
 import { sceneMetrics } from '@/lib/sceneMetrics'
 import { useExamAudio } from './useExamAudio'
 
@@ -75,6 +90,11 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
   // Re-answer can deliver listening -> listening; the state string alone is not a turn identity.
   const [listeningEpoch, setListeningEpoch] = useState(0)
   const [voices, setVoices] = useState<VoiceCatalog>(EMPTY_VOICE_CATALOG)
+  const [speakingSpeed, setSpeakingSpeedState] = useState<SpeakingSpeed>(getStoredSpeakingSpeed)
+  // A choice the server has not confirmed yet; survives reconnects, reloads (via its own localStorage key) and blocked localStorage.
+  // Read once on mount: useRef would evaluate its argument on every render.
+  const [initialPendingSpeed] = useState(getPendingSpeakingSpeed)
+  const pendingSpeedRef = useRef<SpeakingSpeed | null>(initialPendingSpeed)
   const socketRef = useRef<WebSocket | null>(null)
   const mockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isMockActiveRef = useRef<boolean>(false)
@@ -181,6 +201,17 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
       setStoredVoice(id)
       setVoices((prev) => ({ ...prev, current: id }))
       send({ type: 'voice', voice: id })
+    },
+    [send]
+  )
+
+  const setSpeakingSpeed = useCallback(
+    (speed: SpeakingSpeed) => {
+      pendingSpeedRef.current = speed
+      setPendingSpeakingSpeed(speed)
+      setStoredSpeakingSpeed(speed)
+      setSpeakingSpeedState(speed)
+      send({ type: 'speaking_speed', speed })
     },
     [send]
   )
@@ -361,6 +392,11 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
             ? { type: 'voice', voice: storedVoice }
             : { type: 'voice' }
           socket?.send(JSON.stringify(voiceMsg))
+          const pendingSpeed = pendingSpeedRef.current
+          const speedMsg: ClientMessage = pendingSpeed
+            ? { type: 'speaking_speed', speed: pendingSpeed }
+            : { type: 'speaking_speed' }
+          socket?.send(JSON.stringify(speedMsg))
         }
 
         socket.onmessage = (event) => {
@@ -369,6 +405,19 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
             const data = JSON.parse(event.data) as ServerMessage
             if (data.type === 'voices') {
               setVoices({ voices: data.voices, current: data.current })
+              return
+            }
+            if (data.type === 'speaking_speed') {
+              if (isSpeakingSpeed(data.speed)) {
+                const pending = pendingSpeedRef.current
+                // A reply that differs from a pending choice answers an earlier query.
+                if (pending === null || pending === data.speed) {
+                  pendingSpeedRef.current = null
+                  clearPendingSpeakingSpeed()
+                  setSpeakingSpeedState(data.speed)
+                  setStoredSpeakingSpeed(data.speed)
+                }
+              }
               return
             }
             if (data.type === 'finished') {
@@ -465,5 +514,7 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
     dispatch,
     voices,
     setVoice,
+    speakingSpeed,
+    setSpeakingSpeed,
   }
 }

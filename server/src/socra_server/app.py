@@ -28,6 +28,7 @@ from socra_server.entrypoints.http_server import PAGE_URL, WEB_DIST
 
 if TYPE_CHECKING:
     import websockets
+    from socra_server.adapters.preferences_file import PreferencesFile
 
 logger = logging.getLogger(__name__)
 OPEN_PAGE_TIMEOUT_S = 15.0
@@ -107,8 +108,9 @@ class ModelLoader:
     MCP tools call ``await ready()`` to block until loading is done.
     """
 
-    def __init__(self) -> None:
-        self.tts = PiperTTS()
+    def __init__(self, *, preferences: PreferencesFile | None = None) -> None:
+        self.preferences = preferences
+        self.tts = PiperTTS(preferences=preferences)
         self.stt = WhisperSTT()
         self._event = asyncio.Event()
         self._loaded = False

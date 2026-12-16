@@ -18,7 +18,12 @@ os.environ.pop("SOCRA_LANGUAGE", None)
 
 from socra_server.app import ExamApp, ModelLoader, PageChannel
 from socra_server.adapters.whisper_stt import WhisperSTT
-from socra_server.domain.voices import DEFAULT_VOICE_ID, get_voice
+from socra_server.domain.voices import (
+    DEFAULT_SPEAKING_SPEED_ID,
+    DEFAULT_VOICE_ID,
+    get_speaking_speed,
+    get_voice,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -57,6 +62,7 @@ class FakeTTS:
 
     def __init__(self) -> None:
         self._voice_id: str = DEFAULT_VOICE_ID
+        self._speaking_speed_id: str = DEFAULT_SPEAKING_SPEED_ID
 
     @property
     def voice_id(self) -> str:
@@ -68,6 +74,23 @@ class FakeTTS:
             return False
         self._voice_id = voice.id
         return True
+
+    @property
+    def speaking_speed(self) -> str:
+        return self._speaking_speed_id
+
+    def set_speaking_speed(self, speed_id: object) -> bool:
+        speed = get_speaking_speed(speed_id)
+        if speed is None:
+            return False
+        self._speaking_speed_id = speed.id
+        return True
+
+    def save_speaking_speed(self, speed_id: object) -> bool:
+        return self.set_speaking_speed(speed_id)
+
+    def refresh_speaking_speed(self) -> None:
+        """Nothing is stored anywhere, so there is nothing to re-read."""
 
     def synthesize(self, text: str) -> bytes:
         return make_wav_bytes()

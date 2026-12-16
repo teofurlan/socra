@@ -3,9 +3,22 @@ import { wasReplaced } from '@/lib/replacedPage'
 import { PINNED_ATTEMPTS, pinnedToServer, socketUrl } from '@/lib/socketUrl'
 import type { AgentClientMessage, AgentCommand, AgentMode, AgentSelection, AgentServerMessage } from '@/types/agent'
 import type { WalkthroughAction } from '@/types/exam'
-import { EMPTY_VOICE_CATALOG, type VoiceCatalog } from '@/types/voice'
+import {
+  EMPTY_VOICE_CATALOG,
+  isSpeakingSpeed,
+  type SpeakingSpeed,
+  type VoiceCatalog,
+} from '@/types/voice'
 import { agentReducer, initialAgentState } from '@/state/agentReducer'
-import { getStoredVoice, setStoredVoice } from '@/lib/storage'
+import {
+  getPendingSpeakingSpeed,
+  getStoredSpeakingSpeed,
+  setPendingSpeakingSpeed,
+  clearPendingSpeakingSpeed,
+  getStoredVoice,
+  setStoredSpeakingSpeed,
+  setStoredVoice,
+} from '@/lib/storage'
 import { sceneMetrics } from '@/lib/sceneMetrics'
 import { useExamAudio } from './useExamAudio'
 
@@ -26,6 +39,11 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
   const [state, dispatch] = useReducer(agentReducer, initialAgentState)
   const [listeningEpoch, setListeningEpoch] = useState(0)
   const [voices, setVoices] = useState<VoiceCatalog>(EMPTY_VOICE_CATALOG)
+  const [speakingSpeed, setSpeakingSpeedState] = useState<SpeakingSpeed>(getStoredSpeakingSpeed)
+  // A choice the server has not confirmed yet; survives reconnects, reloads (via its own localStorage key) and blocked localStorage.
+  // Read once on mount: useRef would evaluate its argument on every render.
+  const [initialPendingSpeed] = useState(getPendingSpeakingSpeed)
+  const pendingSpeedRef = useRef<SpeakingSpeed | null>(initialPendingSpeed)
   // The slash commands and skills of the open session, as the server lists them.
   const [commands, setCommands] = useState<AgentCommand[]>([])
   // The latest dictated text sent back for review; the id changes on every draft.
@@ -110,6 +128,17 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
     [send]
   )
 
+  const setSpeakingSpeed = useCallback(
+    (speed: SpeakingSpeed) => {
+      pendingSpeedRef.current = speed
+      setPendingSpeakingSpeed(speed)
+      setStoredSpeakingSpeed(speed)
+      setSpeakingSpeedState(speed)
+      send({ type: 'speaking_speed', speed })
+    },
+    [send]
+  )
+
   useEffect(() => {
     let socket: WebSocket | null = null
     let disposed = false
@@ -147,6 +176,19 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
       if (message.type === 'agent_started') setCommands([])
       if (message.type === 'voices') {
         setVoices({ voices: message.voices, current: message.current })
+        return
+      }
+      if (message.type === 'speaking_speed') {
+        if (isSpeakingSpeed(message.speed)) {
+          const pending = pendingSpeedRef.current
+          // A reply that differs from a pending choice answers an earlier query.
+          if (pending === null || pending === message.speed) {
+            pendingSpeedRef.current = null
+            clearPendingSpeakingSpeed()
+            setSpeakingSpeedState(message.speed)
+            setStoredSpeakingSpeed(message.speed)
+          }
+        }
         return
       }
       if (message.type === 'tts_audio') {
@@ -201,6 +243,8 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
         send({ type: 'agent_hello' })
         const storedVoice = getStoredVoice()
         send(storedVoice ? { type: 'voice', voice: storedVoice } : { type: 'voice' })
+        const pendingSpeed = pendingSpeedRef.current
+        send(pendingSpeed ? { type: 'speaking_speed', speed: pendingSpeed } : { type: 'speaking_speed' })
       }
       socket.onmessage = (event) => {
         if (disposed) return
@@ -257,6 +301,8 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
     controlWalkthrough,
     voices,
     setVoice,
+    speakingSpeed,
+    setSpeakingSpeed,
     draft,
     commands,
   }

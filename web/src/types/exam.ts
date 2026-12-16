@@ -1,5 +1,10 @@
 import type { PointTarget, SceneObject, SceneState } from '@/types/scene'
-import type { VoiceMessage, VoicesMessage } from '@/types/voice'
+import type {
+  SpeakingSpeedMessage,
+  SpeakingSpeedStateMessage,
+  VoiceMessage,
+  VoicesMessage,
+} from '@/types/voice'
 
 export type ProtocolState = 'idle' | 'speaking' | 'listening' | 'thinking'
 
@@ -83,6 +88,7 @@ export type ServerMessage =
   | { type: 'transcript'; text: string; final: boolean }
   | { type: 'notice'; text: string }
   | VoicesMessage
+  | SpeakingSpeedStateMessage
 
 // Client -> Server messages
 export type ClientMessage =
@@ -94,6 +100,7 @@ export type ClientMessage =
   | { type: 'playback_done'; seq?: number }
   | { type: 'walkthrough_control'; action: WalkthroughAction }
   | VoiceMessage
+  | SpeakingSpeedMessage
 
 export interface ExamState {
   connectionStatus: ConnectionStatus

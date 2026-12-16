@@ -219,6 +219,16 @@ async def _handle_agent(ws: ServerConnection) -> None:
                         if not agent.loader.tts.set_voice(voice_id):
                             logger.warning("Unknown voice id (ignored): %r", voice_id)
                     await ws.send(json.dumps(_build_voices_message(agent.loader.tts)))
+                elif msg_type == "speaking_speed":
+                    if "speed" in msg:
+                        speed_id = msg["speed"]
+                        # The server is the speed's only writer; store it off the loop.
+                        if not await asyncio.to_thread(agent.loader.tts.save_speaking_speed, speed_id):
+                            logger.warning("Unknown speaking speed (ignored): %r", speed_id)
+                    else:
+                        # Another process may have stored a new speed since the last synthesis.
+                        await asyncio.to_thread(agent.loader.tts.refresh_speaking_speed)
+                    await ws.send(json.dumps({"type": "speaking_speed", "speed": agent.loader.tts.speaking_speed}))
                 else:
                     logger.warning("Unknown agent message type (ignored): %r", msg_type)
             except Exception as exc:
@@ -315,6 +325,16 @@ async def _handle(ws: ServerConnection) -> None:
                         if not app.loader.tts.set_voice(voice_id):
                             logger.warning("Unknown voice id (ignored): %r", voice_id)
                     await ws.send(json.dumps(_build_voices_message(app.loader.tts)))
+                elif msg_type == "speaking_speed":
+                    if "speed" in msg:
+                        speed_id = msg["speed"]
+                        # The server is the speed's only writer; store it off the loop.
+                        if not await asyncio.to_thread(app.loader.tts.save_speaking_speed, speed_id):
+                            logger.warning("Unknown speaking speed (ignored): %r", speed_id)
+                    else:
+                        # Another process may have stored a new speed since the last synthesis.
+                        await asyncio.to_thread(app.loader.tts.refresh_speaking_speed)
+                    await ws.send(json.dumps({"type": "speaking_speed", "speed": app.loader.tts.speaking_speed}))
                 else:
                     logger.warning("Unknown message type (ignored): %r", msg_type)
             except Exception as exc:

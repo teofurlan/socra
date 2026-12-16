@@ -170,3 +170,35 @@ describe('SettingsMenu — dictation review', () => {
     expect(screen.queryByRole('checkbox', { name: 'Review dictation before sending' })).toBeNull()
   })
 })
+
+describe('SettingsMenu — speaking speed', () => {
+  it('offers Normal, Relaxed and Slow, marking the current one, and reports a change', () => {
+    const props = renderMenu({ speakingSpeed: 'normal', onSpeakingSpeedChange: vi.fn() })
+    const group = screen.getByRole('radiogroup', { name: 'Speaking speed' })
+    expect(Array.from(group.querySelectorAll('[role="radio"]')).map((o) => o.textContent)).toEqual([
+      'Normal',
+      'Relaxed',
+      'Slow',
+    ])
+    expect(screen.getByTestId('speaking-speed-normal')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('speaking-speed-relaxed')).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByTestId('speaking-speed-slow')).toHaveAttribute('aria-checked', 'false')
+
+    fireEvent.click(screen.getByTestId('speaking-speed-relaxed'))
+    expect(props.onSpeakingSpeedChange).toHaveBeenCalledWith('relaxed')
+
+    fireEvent.click(screen.getByTestId('speaking-speed-slow'))
+    expect(props.onSpeakingSpeedChange).toHaveBeenCalledWith('slow')
+  })
+
+  it('marks the selected speaking speed as checked', () => {
+    renderMenu({ speakingSpeed: 'slow', onSpeakingSpeedChange: vi.fn() })
+    expect(screen.getByTestId('speaking-speed-slow')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('speaking-speed-normal')).toHaveAttribute('aria-checked', 'false')
+  })
+
+  it('omits speaking speed when nothing handles it', () => {
+    renderMenu()
+    expect(screen.queryByRole('radiogroup', { name: 'Speaking speed' })).toBeNull()
+  })
+})

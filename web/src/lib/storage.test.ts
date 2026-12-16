@@ -24,6 +24,13 @@ import {
   STORAGE_KEY_REVIEW_DICTATION,
   getStoredReviewDictation,
   setStoredReviewDictation,
+  STORAGE_KEY_SPEAKING_SPEED,
+  STORAGE_KEY_SPEAKING_SPEED_PENDING,
+  getPendingSpeakingSpeed,
+  setPendingSpeakingSpeed,
+  clearPendingSpeakingSpeed,
+  getStoredSpeakingSpeed,
+  setStoredSpeakingSpeed,
 } from './storage'
 import { setStoredTheme, STORAGE_KEY_THEME } from './theme'
 import { sharePreference } from './preferences'
@@ -208,5 +215,78 @@ describe('storage (shared across page origins, #27)', () => {
     setStoredMicDeviceId('mic-1')
     expect(sharePreference).not.toHaveBeenCalled()
     expect(SHARED_PREFERENCE_KEYS).not.toContain(STORAGE_KEY_MIC_DEVICE)
+  })
+})
+
+describe('storage (speaking speed)', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('defaults to normal when nothing is stored', () => {
+    expect(getStoredSpeakingSpeed()).toBe('normal')
+  })
+
+  it('persists normal, relaxed and slow', () => {
+    setStoredSpeakingSpeed('relaxed')
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('relaxed')
+    expect(getStoredSpeakingSpeed()).toBe('relaxed')
+
+    setStoredSpeakingSpeed('slow')
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED)).toBe('slow')
+    expect(getStoredSpeakingSpeed()).toBe('slow')
+
+    setStoredSpeakingSpeed('normal')
+    expect(getStoredSpeakingSpeed()).toBe('normal')
+  })
+
+  it('caches the speed in localStorage only: the WebSocket is its single channel to the server', () => {
+    vi.mocked(sharePreference).mockClear()
+    setStoredSpeakingSpeed('slow')
+    expect(sharePreference).not.toHaveBeenCalled()
+    expect(SHARED_PREFERENCE_KEYS).not.toContain(STORAGE_KEY_SPEAKING_SPEED)
+  })
+
+  it('falls back to normal on unknown stored values or blocked localStorage', () => {
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, 'turbo')
+    expect(getStoredSpeakingSpeed()).toBe('normal')
+
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    expect(() => setStoredSpeakingSpeed('slow')).not.toThrow()
+    expect(getStoredSpeakingSpeed()).toBe('normal')
+  })
+
+  it('keeps a pending choice apart from the confirmed cache', () => {
+    expect(getPendingSpeakingSpeed()).toBeNull()
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED, 'relaxed')
+    expect(getPendingSpeakingSpeed()).toBeNull()
+
+    setPendingSpeakingSpeed('slow')
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBe('slow')
+    expect(getPendingSpeakingSpeed()).toBe('slow')
+    expect(getStoredSpeakingSpeed()).toBe('relaxed')
+
+    clearPendingSpeakingSpeed()
+    expect(getPendingSpeakingSpeed()).toBeNull()
+    expect(window.localStorage.getItem(STORAGE_KEY_SPEAKING_SPEED_PENDING)).toBeNull()
+  })
+
+  it('never shares the pending choice with the server and ignores unknown or blocked values', () => {
+    vi.mocked(sharePreference).mockClear()
+    setPendingSpeakingSpeed('slow')
+    expect(sharePreference).not.toHaveBeenCalled()
+    expect(SHARED_PREFERENCE_KEYS).not.toContain(STORAGE_KEY_SPEAKING_SPEED_PENDING)
+
+    window.localStorage.setItem(STORAGE_KEY_SPEAKING_SPEED_PENDING, 'turbo')
+    expect(getPendingSpeakingSpeed()).toBeNull()
+
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('blocked') })
+    expect(() => setPendingSpeakingSpeed('slow')).not.toThrow()
+    expect(() => clearPendingSpeakingSpeed()).not.toThrow()
+    expect(getPendingSpeakingSpeed()).toBeNull()
   })
 })
