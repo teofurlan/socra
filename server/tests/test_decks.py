@@ -137,6 +137,34 @@ def test_skip_drops_the_ungraded_card_for_good():
     assert dropped.id != kept.id and exam.score()["ungraded"] == 1
 
 
+def test_a_given_order_is_asked_as_it_is_and_never_shuffled():
+    deck = _deck(*["A"] * 6)
+    order = ["4", "1", "5", "0", "3", "2"]
+
+    assert _drain(DeckExam(deck, deck.cards, random.Random(7), order=order)) == order
+
+
+def test_an_order_must_list_exactly_the_cards_of_the_exam():
+    deck = _deck(*["A"] * 3)
+
+    for bad in (["0", "1"], ["0", "1", "2", "2"], ["0", "1", "9"]):
+        try:
+            DeckExam(deck, deck.cards, random.Random(0), order=bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"order {bad} was accepted")
+
+
+def test_an_exam_tells_whether_a_card_was_graded():
+    deck = _deck("A", "A")
+    exam = DeckExam(deck, deck.cards, random.Random(0), order=["0", "1"])
+    card = exam.next()[0]
+
+    assert not exam.was_graded(card.id)
+    exam.grade(card.id, "incorrect")
+    assert exam.was_graded(card.id) and not exam.was_graded("1")
+
+
 # --- Review findings (#154), second round --------------------------------------------------------
 
 def test_a_card_whose_answer_has_no_text_cannot_be_graded():

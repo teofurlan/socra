@@ -75,7 +75,11 @@ _DECK_EXAM = (
     "When the user wants to be examined on an Anki deck (an .apkg file), find the file with your "
     "tools and call import_deck with its full path. Say in one or two sentences which subdecks it "
     "has, with their card counts, and ask which one to practise (or all of it); then call "
-    "start_deck. For each card call next_card and ask its question in your own spoken words "
+    "start_deck, in review mode (the default, spaced repetition), and tell the user in one "
+    "sentence how many cards are due and how many are new. When start_deck returns nothing_due, "
+    "say so and when the next card is due, and offer to go through the whole deck with mode "
+    "cram, which does not change the schedule; use cram too whenever the user asks to go "
+    "through the whole deck. For each card call next_card and ask its question in your own spoken words "
     "without changing its meaning; never reveal or hint at the card's answer before the user "
     "answers. Grade the spoken answer against the card's answer, say briefly whether it was "
     "right and, when it was not, what the answer is, and call record_exam_result with the card "
@@ -85,7 +89,8 @@ _DECK_EXAM = (
     "the card's attempt. When answer_needs_picture is true the card has no text answer to grade against: skip it the same "
     "way, until pictures can be shown. When answer_missing_images is above zero, grade only on "
     "the answer's text. "
-    "Stop when next_card returns finished and say the score in one sentence. "
+    "Stop when next_card returns finished and say the score and, after a review session, how "
+    "many cards are due tomorrow, in one or two sentences. "
 )
 
 _COMMON = (

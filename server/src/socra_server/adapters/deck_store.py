@@ -1,7 +1,7 @@
 """Imported decks on disk: one folder per deck under Socra's per-user data folder.
 
-``<root>/<deck-id>/deck.json`` holds the cards as plain text and ``<root>/<deck-id>/media/``
-the images they show. A deck folder is written under a temporary name and renamed into
+``<root>/<deck-id>/deck.json`` holds the cards as plain text, ``<root>/<deck-id>/media/`` the
+images they show and ``<root>/<deck-id>/reviews.json`` the review schedules (see ``ReviewFile``). A deck folder is written under a temporary name and renamed into
 place, so a folder that exists is complete.
 """
 from __future__ import annotations
@@ -14,12 +14,15 @@ import shutil
 import uuid
 from pathlib import Path
 
+from socra_server.adapters.preferences_file import _retrying
+from socra_server.adapters.review_file import lock_for
 from socra_server.domain.decks import Card, Deck
 
 logger = logging.getLogger(__name__)
 
 FORMAT = 1
 DECK_ID = re.compile(r"[0-9a-f]{16}")
+REVIEWS_FILE = "reviews.json"
 _MEDIA_NAME = re.compile(r"m[0-9]{1,6}\.[a-z]{3,4}")
 
 
@@ -38,6 +41,10 @@ class DeckStore:
         if not DECK_ID.fullmatch(deck_id):
             raise ValueError(f"Invalid deck id: {deck_id!r}")
         return self.root / deck_id
+
+    def reviews_path(self, deck_id: str) -> Path:
+        """Where the review schedules of a deck live (``reviews.json``, next to ``deck.json``)."""
+        return self._folder(deck_id) / REVIEWS_FILE
 
     def load(self, deck_id: str) -> Deck | None:
         """The stored deck; None when it was never imported or its file is unreadable."""
@@ -96,9 +103,33 @@ class DeckStore:
                 ],
             }
             (staging / "deck.json").write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
-            if folder.exists():
-                shutil.rmtree(folder)
-            staging.rename(folder)
+            # The same lock as ReviewFile's, so a grade cannot land between copying the review
+            # file and replacing the folder (it would be lost), nor in the gap with no folder.
+            with lock_for(folder / REVIEWS_FILE):
+                self._replace(folder, staging)
         finally:
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)
+
+    def _replace(self, folder: Path, staging: Path) -> None:
+        """Put ``staging`` in the place of ``folder``. The old folder is renamed aside, not deleted,
+        until the new one is in place, and comes back if that fails, so the review schedules it
+        holds are never left only in a staging folder that is about to be removed."""
+        if not folder.exists():
+            _retrying(lambda: staging.rename(folder))
+            return
+        # Saving a deck again must not erase what the user has already learned of it.
+        kept = folder / REVIEWS_FILE
+        if kept.is_file():
+            shutil.copy2(kept, staging / REVIEWS_FILE)
+        backup = self.root / f".{folder.name}.{uuid.uuid4().hex}.old"
+        _retrying(lambda: folder.rename(backup))
+        try:
+            _retrying(lambda: staging.rename(folder))
+        except BaseException:
+            _retrying(lambda: backup.rename(folder))
+            raise
+        try:
+            shutil.rmtree(backup)
+        except OSError:
+            logger.warning("The previous copy of deck %s was left at %s", folder.name, backup, exc_info=True)

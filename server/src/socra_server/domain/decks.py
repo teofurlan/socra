@@ -24,6 +24,9 @@ MAX_ASKS = 3
 # repeat, so an exam whose agent never grades still ends.
 MAX_DRAWS = 2 * MAX_ASKS
 MAX_MISSED_LISTED = 10
+# New cards a review session adds to the due ones, by default and at most.
+DEFAULT_NEW_LIMIT = 20
+MAX_NEW_LIMIT = 200
 
 
 @dataclasses.dataclass(frozen=True)
@@ -99,13 +102,25 @@ class DeckExam:
     matches a draw of this one."""
 
     def __init__(
-        self, deck: Deck, cards: Sequence[Card], rng: random.Random, tickets: Iterator[int] | None = None
+        self,
+        deck: Deck,
+        cards: Sequence[Card],
+        rng: random.Random,
+        tickets: Iterator[int] | None = None,
+        order: Sequence[str] | None = None,
     ) -> None:
+        """``order`` lists the card ids in the order to ask them (each card exactly once);
+        without it the cards are shuffled with ``rng``."""
         self._tickets = tickets if tickets is not None else itertools.count(1)
         self.deck = deck
         self._cards = {card.id: card for card in cards}
         self._queue = [card.id for card in cards]
-        rng.shuffle(self._queue)
+        if order is None:
+            rng.shuffle(self._queue)
+        else:
+            if len(order) != len(self._cards) or set(order) != set(self._cards):
+                raise ValueError("The order must list every card of the exam exactly once.")
+            self._queue = list(order)
         self._progress = {card.id: _Progress() for card in cards}
         # Cards drawn and not graded yet: only these accept a verdict.
         self._awaiting: set[str] = set()
@@ -172,6 +187,11 @@ class DeckExam:
                 f"(now attempt {self._progress[card_id].ticket}), so nothing was recorded."
             )
         return None
+
+    def was_graded(self, card_id: str) -> bool:
+        """Whether this card already got a verdict in this exam (a re-ask after a miss has)."""
+        progress = self._progress.get(card_id)
+        return progress is not None and progress.verdict is not None
 
     def grade(self, card_id: str, verdict: str, attempt: int | None = None) -> str:
         """Record the verdict on a drawn card; a miss puts it back later. Returns text for the agent."""

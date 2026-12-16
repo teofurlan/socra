@@ -48,7 +48,10 @@ async def test_exam_mode_imports_a_real_format_deck_and_asks_its_cards(tmp_path)
     assert {"path": "Course::Networks", "cards": 4} in imported["subdecks"]
 
     started = await _call(toolbox, "start_deck", deck=imported["deck"], subdeck="course::networks")
-    assert started == {"status": "started", "deck": imported["deck"], "subdeck": "course::networks", "cards": 4}
+    assert started == {
+        "status": "started", "deck": imported["deck"], "subdeck": "course::networks", "cards": 4,
+        "mode": "review", "due": 0, "new": 4,
+    }
 
     questions = set()
     for position in (1, 2, 3, 4):

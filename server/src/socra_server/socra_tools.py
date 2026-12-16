@@ -11,6 +11,7 @@ import dataclasses
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from socra_server.domain.decks import DEFAULT_NEW_LIMIT, MAX_NEW_LIMIT
 from socra_server.domain.modes import (
     CLEAR_SCENE,
     IMPORT_DECK,
@@ -72,7 +73,14 @@ async def _import_deck(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
 
 
 async def _start_deck(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
-    return await toolbox.start_deck(str(args.get("deck", "")), str(args.get("subdeck") or ""))
+    try:
+        new_limit = int(args.get("new_limit", DEFAULT_NEW_LIMIT))
+    except (TypeError, ValueError):
+        new_limit = DEFAULT_NEW_LIMIT
+    return await toolbox.start_deck(
+        str(args.get("deck", "")), str(args.get("subdeck") or ""),
+        str(args.get("mode") or "review"), new_limit,
+    )
 
 
 async def _next_card(toolbox: SocraToolbox, args: dict[str, Any]) -> str:
@@ -292,14 +300,23 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         START_DECK,
-        "Starts an exam on an imported deck: its cards in random order, missed ones asked again "
-        "later. subdeck is a path from import_deck (Parent::Child) and includes every deck below "
-        "it; omit it for the whole deck. Replaces any deck exam in progress.",
+        "Starts an exam on an imported deck; missed cards are asked again later. subdeck is a path "
+        "from import_deck (Parent::Child) and includes every deck below it; omit it for the whole "
+        "deck. mode review (the default) is spaced repetition: it asks the cards due now, then up "
+        "to new_limit new ones (default 20), and schedules each answer; the reply gives due and "
+        "new counts. When nothing is due it does not start an exam and returns status nothing_due "
+        "with the card count and next_due (ISO time). mode cram asks every card in random order "
+        "and never changes the schedule. Replaces any deck exam in progress.",
         {
             "type": "object",
             "properties": {
                 "deck": {"type": "string", "description": "Deck id from import_deck"},
                 "subdeck": {"type": "string", "description": "Optional subdeck path"},
+                "mode": {"type": "string", "enum": ["review", "cram"], "description": "review (default) or cram"},
+                "new_limit": {
+                    "type": "integer", "minimum": 0, "maximum": MAX_NEW_LIMIT,
+                    "description": "Most new cards a review session adds to the due ones (default 20)",
+                },
             },
             "required": ["deck"],
         },
@@ -315,7 +332,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "a retry. A card drawn "
         "and not graded comes back at the end; pass skip true and that card's attempt to drop it "
         "instead (a card you cannot ask): a skip for an earlier draw is refused. Returns finished "
-        "with the score when no card is left.",
+        "with the score when no card is left; after a review session it also gives due_tomorrow, "
+        "the number of the subdeck's cards due within the next 24 hours.",
         {
             "type": "object",
             "properties": {
@@ -367,7 +385,7 @@ class CallbackToolbox:
         if self._outside_exam():
             return _NOT_EXAM_MODE
         # Grade first: a card that was not drawn, or was graded already, records nothing.
-        accepted, graded = self.decks.grade(card, verdict, attempt=attempt)
+        accepted, graded = await self.decks.grade(card, verdict, attempt=attempt)
         if not accepted:
             return graded
         return f"{await self.record(question, verdict, note)} {graded}"
@@ -377,10 +395,14 @@ class CallbackToolbox:
             return _NOT_EXAM_MODE
         return await self.decks.import_deck(path) if self.decks is not None else _NO_DECKS
 
-    async def start_deck(self, deck: str, subdeck: str = "") -> str:
-        if self.decks is not None and self._outside_exam():
+    async def start_deck(
+        self, deck: str, subdeck: str = "", mode: str = "review", new_limit: int = DEFAULT_NEW_LIMIT,
+    ) -> str:
+        if self.decks is None:
+            return _NO_DECKS
+        if self._outside_exam():
             return _NOT_EXAM_MODE
-        return await self.decks.start_deck(deck, subdeck) if self.decks is not None else _NO_DECKS
+        return await self.decks.start_deck(deck, subdeck, mode, new_limit)
 
     async def next_card(self, skip: bool = False, attempt: int | None = None) -> str:
         if self.decks is not None and self._outside_exam():

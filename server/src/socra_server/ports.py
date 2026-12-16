@@ -1,7 +1,8 @@
 """Port protocols — pure interfaces; no implementation details."""
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -78,14 +79,18 @@ class SocraToolbox(Protocol):
         """Import an Anki package; returns JSON text with the deck id and its subdecks."""
         ...
 
-    async def start_deck(self, deck: str, subdeck: str = "") -> str:
-        """Start an exam on an imported deck or one of its subdecks; returns JSON text."""
+    async def start_deck(
+        self, deck: str, subdeck: str = "", mode: str = "review", new_limit: int = 20,
+    ) -> str:
+        """Start an exam on an imported deck or one of its subdecks: ``review`` (due cards, then
+        up to ``new_limit`` new ones, scheduled) or ``cram`` (all cards, no schedule); returns JSON text."""
         ...
 
     async def next_card(self, skip: bool = False, attempt: int | None = None) -> str:
         """Draw the next card of the deck exam, or its score at the end; ``skip`` drops the
         ungraded card drawn before instead of asking it again, and ``attempt`` names the draw to
-        drop (another one refuses the skip). Returns JSON text."""
+        drop (another one refuses the skip). Returns JSON text; a finished review session also
+        reports ``due_tomorrow``."""
         ...
 
     async def search_transcript(self, query: str, limit: int) -> list[Any]:
@@ -142,4 +147,17 @@ class AgentBackend(Protocol):
 
         ``mode`` and ``toolbox`` are passed only when ``supports_modes`` is true.
         """
+        ...
+
+
+class ReviewScheduler(Protocol):
+    """Turns a graded answer into the card's next schedule (an opaque, JSON-safe dict)."""
+
+    def review(self, schedule: Mapping[str, Any] | None, verdict: str, now: datetime) -> dict[str, Any]:
+        """The schedule after answering at ``now``; ``schedule`` is None for a new card.
+        A malformed schedule starts the card over as new."""
+        ...
+
+    def due_or_none(self, schedule: Mapping[str, Any] | None) -> datetime | None:
+        """When the card is due (timezone-aware UTC); None for a new card (no schedule or a malformed one)."""
         ...
