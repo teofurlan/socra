@@ -50,7 +50,7 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const { playAudio, stopAudio: silenceAudio, getOutputVolume } = useExamAudio()
+  const { playAudio, stopAudio: silenceAudio, getOutputVolume, audioBlocked, unlockAudio } = useExamAudio()
   const clipIdRef = useRef(0)
 
   /** Silence everything and drop the spoken-text highlight with it. */
@@ -289,6 +289,8 @@ export function useAgentSocket({ url = socketUrl('/ws/agent') }: UseAgentSocketO
     dispatch,
     listeningEpoch,
     getOutputVolume,
+    audioBlocked,
+    unlockAudio,
     pickFolder,
     start,
     switchMode,

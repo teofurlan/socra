@@ -81,7 +81,7 @@ export interface UseExamSocketOptions {
 
 export function useExamSocket(options: UseExamSocketOptions = {}) {
   const { url = socketUrl('/ws'), forceMock } = options
-  const { playAudio, stopAudio, getOutputVolume } = useExamAudio()
+  const { playAudio, stopAudio, getOutputVolume, audioBlocked, unlockAudio } = useExamAudio()
   const [state, dispatch] = useReducer(examReducer, {
     ...initialExamState,
     mode: getStoredTurnMode('auto'),
@@ -510,6 +510,8 @@ export function useExamSocket(options: UseExamSocketOptions = {}) {
     sendAudio,
     controlWalkthrough,
     getOutputVolume,
+    audioBlocked,
+    unlockAudio,
     listeningEpoch,
     dispatch,
     voices,
