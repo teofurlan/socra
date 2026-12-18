@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, act } from '@testing-library/react'
+import { render, screen, act, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { STORAGE_KEY_MODE } from './lib/storage'
+import { FakeAudioContext } from '@/test/fakeSocket'
 
 class MockWebSocket {
   static instances: MockWebSocket[] = []
@@ -399,5 +400,47 @@ describe('App Integration', () => {
     expect(screen.getByRole('button', { name: 'Yes' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'No' })).toBeDisabled()
     expect(screen.getByText('Sent: No')).toBeInTheDocument()
+  })
+
+  it('shows an unlock banner when browser autoplay blocks audio and clears it on button click', async () => {
+    vi.useFakeTimers()
+    FakeAudioContext.instances = []
+    class BlockedAudioContext extends FakeAudioContext {
+      state = 'suspended'
+      override resume = vi.fn(() => new Promise<void>(() => {}))
+    }
+    vi.stubGlobal('AudioContext', BlockedAudioContext)
+    try {
+      render(<App />)
+      const ws = MockWebSocket.instances[0]
+      act(() => {
+        ws.simulateMessage({ type: 'tts_audio', format: 'wav', data: btoa('RIFF') })
+      })
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      act(() => vi.advanceTimersByTime(150))
+
+      expect(screen.getByTestId('audio-blocked-banner')).toBeVisible()
+      const enableBtn = screen.getByTestId('enable-audio-button')
+      expect(enableBtn).toBeVisible()
+
+      const context = FakeAudioContext.latest()
+      context.resume.mockImplementation(async () => {
+        context.setState('running')
+      })
+
+      // fireEvent.click does not dispatch pointerdown, so this pins the button's onEnable wiring.
+      fireEvent.click(enableBtn)
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      expect(screen.queryByTestId('audio-blocked-banner')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 })

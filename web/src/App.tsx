@@ -6,6 +6,7 @@ import { useMicCapture } from '@/hooks/useMicCapture'
 import { useAudioInputs } from '@/hooks/useAudioInputs'
 import { OrbVisualizer } from '@/components/OrbVisualizer'
 import { QuestionPanel } from '@/components/QuestionPanel'
+import { AudioBlockedBanner } from '@/components/AudioBlockedBanner'
 import { SettingsMenu } from '@/components/SettingsMenu'
 import { VoicePicker } from '@/components/VoicePicker'
 import { PushToTalkControl } from '@/components/PushToTalkControl'
@@ -41,7 +42,7 @@ const STATE_LABEL: Record<string, string> = {
 }
 
 export const App: React.FC = () => {
-  const { state, setMode, reanswer, sendText, sendChoice, sendAudio, controlWalkthrough, getOutputVolume, listeningEpoch, voices, setVoice, speakingSpeed, setSpeakingSpeed } = useExamSocket()
+  const { state, setMode, reanswer, sendText, sendChoice, sendAudio, controlWalkthrough, getOutputVolume, audioBlocked, unlockAudio, listeningEpoch, voices, setVoice, speakingSpeed, setSpeakingSpeed } = useExamSocket()
 
   const [silenceTimeoutMs, setSilenceTimeoutMs] = useState<number>(getStoredSilenceTimeout)
   const [paletteId, setPaletteId] = useState<string>(getStoredOrbPalette)
@@ -161,6 +162,8 @@ export const App: React.FC = () => {
           </div>
 
           <div className="shell-scroll flex flex-col items-center gap-5">
+            {audioBlocked && <AudioBlockedBanner onEnable={unlockAudio} />}
+
             {micError && (
               <div
                 role="alert"
