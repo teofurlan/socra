@@ -57,7 +57,24 @@ for _ in range(120):
 for _ in range(120):
     LONG_FLOATS.append(float(f"{_long.uniform(-1e9, 1e9):.17g}"))
 
-SMALL = SMALL + LONG_FLOATS
+# Floats that sit exactly halfway between two shortest candidates, where `repr` picks the even
+# last digit (`787333115299540.25` is `.2`, not `.3`).
+TIES = [
+    787333115299540.25, 1059438285926254.25, -1425502010969177.25, 26363981746409.3125,
+]
+_ties = random.Random(20260722)
+for _ in range(150):  # x.25 and x.75 in 2^50..2^52, x.125 to x.875 in 2^49..2^50
+    _exp = _ties.randint(49, 52)
+    _fractions = [0.125, 0.375, 0.625, 0.875, 0.25, 0.75] if _exp == 49 else [0.25, 0.75]
+    TIES.append(_ties.randrange(2**_exp, 2 ** (_exp + 1)) + _ties.choice(_fractions))
+for _ in range(150):  # a 16 or 17 digit mantissa times a power of ten
+    TIES.append(float(f"{_ties.randrange(10**15, 10**17)}e{_ties.randint(-12, 3)}"))
+for _ in range(100):  # an odd eighth of a number below 2^52, divided by a power of two
+    _e = _ties.randint(40, 52)
+    _m = _ties.randrange(2**_e, 2 ** (_e + 1))
+    TIES.append((_m + _ties.choice([1, 3, 5, 7]) / 8) / _ties.choice([1, 1, 1, 8, 16]))
+
+SMALL = SMALL + LONG_FLOATS + TIES
 
 
 def holdable(value) -> bool:

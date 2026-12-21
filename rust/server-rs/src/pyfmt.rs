@@ -96,6 +96,61 @@ pub fn py_str_repr(text: &str) -> String {
     out
 }
 
+/// Python's `repr` picks, among the shortest digit strings that read back as `x`, the one closest
+/// to `x`, and on an exact tie the one with an even last digit. Rust's shortest digits break an
+/// exact tie the other way for some numbers (`787333115299540.25` is `.2` in Python, `.3` in Rust),
+/// so this swaps them for the neighbouring candidate when that is the even one.
+///
+/// `shortest` are Rust's digits of `x` (`x > 0`, finite) with decimal exponent `exp10`. The tie is
+/// found with exact arithmetic: `format!` prints the exact decimal expansion of an `f64`.
+fn even_tie_digits(x: f64, shortest: &str, exp10: i32) -> String {
+    let n = shortest.len();
+    let last_odd = shortest
+        .as_bytes()
+        .last()
+        .is_some_and(|d| (d - b'0') % 2 == 1);
+    if !last_odd {
+        // An even last digit stays: it is the even one of a tie, or no tie is involved.
+        return shortest.to_string();
+    }
+    // A tie needs an exact expansion of n + 1 digits ending in 5: a cheap filter first.
+    let rounded = format!("{:.*e}", n, x);
+    if !rounded
+        .split_once('e')
+        .is_some_and(|(m, _)| m.ends_with('5'))
+    {
+        return shortest.to_string();
+    }
+    let exact = format!("{x:.1100e}");
+    let Some((exact_mantissa, _)) = exact.split_once('e') else {
+        return shortest.to_string();
+    };
+    let exact_digits: String = exact_mantissa.chars().filter(|c| *c != '.').collect();
+    let (head, tail) = exact_digits.split_at(n + 1);
+    if !head.ends_with('5') || tail.bytes().any(|b| b != b'0') {
+        return shortest.to_string();
+    }
+    // `x` is exactly halfway between `lower` and `lower + 1` (n digits); both are as close.
+    let lower = &head[..n];
+    let Ok(lower_value) = lower.parse::<u64>() else {
+        return shortest.to_string();
+    };
+    let other_value = if shortest == lower {
+        lower_value + 1
+    } else {
+        lower_value
+    };
+    let other = format!("{other_value:0n$}");
+    if other.len() != n {
+        return shortest.to_string();
+    }
+    let candidate = format!("{}.{}e{exp10}", &other[..1], &other[1..]);
+    match candidate.parse::<f64>() {
+        Ok(back) if back == x => other,
+        _ => shortest.to_string(),
+    }
+}
+
 /// `repr()` of a `float`: the shortest text that reads back as the same number, in scientific
 /// notation when the decimal exponent is below -4 or above 15 (`1e+16`, `1e-05`).
 pub fn py_float_repr(x: f64) -> String {
@@ -113,7 +168,8 @@ pub fn py_float_repr(x: f64) -> String {
     let sci = format!("{:e}", x.abs());
     let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
     let exp10: i32 = exp.parse().unwrap_or(0);
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let shortest: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let digits = even_tie_digits(x.abs(), &shortest, exp10);
     let count = i32::try_from(digits.len()).unwrap_or(i32::MAX);
     let decpt = exp10 + 1;
     let body = if !(-3..=16).contains(&decpt) {
