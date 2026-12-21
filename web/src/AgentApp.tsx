@@ -10,6 +10,7 @@ import { VoicePicker } from '@/components/VoicePicker'
 import { PushToTalkControl } from '@/components/PushToTalkControl'
 import { AgentComposerControls } from '@/components/AgentComposerControls'
 import { AgentTimeline } from '@/components/AgentTimeline'
+import { AudioBlockedBanner } from '@/components/AudioBlockedBanner'
 import { PermissionPromptCard } from '@/components/PermissionPromptCard'
 import { ModeSwitchCard } from '@/components/ModeSwitchCard'
 import { CodePane } from '@/components/CodePane'
@@ -371,8 +372,9 @@ export const AgentApp: React.FC = () => {
           </div>
 
           {/* Pending decisions stay in view while the conversation scrolls to its end. */}
-          {(state.permissions.length > 0 || state.modeRequest || sceneRunning) && (
+          {(socket.audioBlocked || state.permissions.length > 0 || state.modeRequest || sceneRunning) && (
             <div className="decision-dock flex shrink-0 flex-col items-center gap-3">
+              {socket.audioBlocked && <AudioBlockedBanner onEnable={socket.unlockAudio} />}
               {sceneRunning && <WalkthroughPanel walkthrough={walkthrough} onControl={socket.controlWalkthrough} />}
               <PermissionPromptCard prompts={state.permissions} onAnswer={socket.answerPermission} />
               <ModeSwitchCard request={state.modeRequest} onAnswer={socket.answerModeSwitch} />

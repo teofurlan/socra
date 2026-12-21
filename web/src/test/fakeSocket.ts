@@ -81,6 +81,17 @@ export class FakeAudioContext {
   }
   sources: FakeAudioSource[] = []
   constantSources: FakeConstantSource[] = []
+  private stateListeners = new Set<() => void>()
+  addEventListener = vi.fn((type: string, listener: () => void) => {
+    if (type === 'statechange') this.stateListeners.add(listener)
+  })
+  removeEventListener = vi.fn((type: string, listener: () => void) => {
+    if (type === 'statechange') this.stateListeners.delete(listener)
+  })
+  setState(next: 'suspended' | 'running' | 'closed') {
+    this.state = next
+    for (const listener of [...this.stateListeners]) listener()
+  }
   createAnalyser = vi.fn(() => this.analyser)
   createConstantSource() {
     const source = new FakeConstantSource()

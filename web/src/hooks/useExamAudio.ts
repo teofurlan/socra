@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 /**
  * About -80 dBFS: inaudible, but not digital silence. Browsers and audio drivers put an idle
@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef } from 'react'
  * which cut off the first words of each reply (#53).
  */
 const KEEP_ALIVE_LEVEL = 0.0001
+/** Grace period before flagging a still-suspended AudioContext as blocked, avoiding flicker when allowed resume() trails decode. */
+const AUTOPLAY_BLOCK_DELAY_MS = 150
 
 interface Playback {
   context: AudioContext
@@ -19,10 +21,63 @@ interface Playback {
   /** Bumped by stopAudio so clips still decoding are dropped. */
   generation: number
   disposed: boolean
+  onStateChange: () => void
+  blockTimer: ReturnType<typeof setTimeout> | null
+}
+
+function clearBlockTimer(playback: Playback) {
+  if (playback.blockTimer !== null) {
+    clearTimeout(playback.blockTimer)
+    playback.blockTimer = null
+  }
+}
+
+/** Standard 'suspended' plus Safari/WebKit's 'interrupted' state both wait on resume(). */
+function isBlockedState(state: string): boolean {
+  return state === 'suspended' || state === 'interrupted'
 }
 
 export function useExamAudio() {
   const playbackRef = useRef<Playback | null>(null)
+  const [audioBlocked, setAudioBlocked] = useState(false)
+
+  const clearBlocked = useCallback((playback: Playback) => {
+    clearBlockTimer(playback)
+    if (!playback.disposed) setAudioBlocked(false)
+  }, [])
+
+  const scheduleBlockedCheck = useCallback((playback: Playback, generation: number) => {
+    if (
+      playback.disposed ||
+      playback.generation !== generation ||
+      playback.blockTimer !== null ||
+      !isBlockedState(playback.context.state)
+    ) return
+    playback.blockTimer = setTimeout(() => {
+      playback.blockTimer = null
+      if (!playback.disposed && playback.generation === generation && isBlockedState(playback.context.state)) {
+        setAudioBlocked(true)
+      }
+    }, AUTOPLAY_BLOCK_DELAY_MS)
+  }, [])
+
+  /** Resume a browser-suspended AudioContext from a user gesture and clear the warning once unblocked. */
+  const unlockAudio = useCallback(() => {
+    const playback = playbackRef.current
+    if (!playback || playback.disposed) return
+    const { context } = playback
+    if (!isBlockedState(context.state)) {
+      clearBlocked(playback)
+      return
+    }
+    void context.resume()
+      .then(() => {
+        if (!playback.disposed && !isBlockedState(context.state)) {
+          clearBlocked(playback)
+        }
+      })
+      .catch((error) => console.warn('Could not resume exam audio:', error))
+  }, [clearBlocked])
 
   /** ``onStart`` runs when this clip's sound begins, not when it is queued. */
   const playAudio = useCallback((base64: string, onDone?: () => void, onStart?: () => void) => {
@@ -39,9 +94,18 @@ export function useExamAudio() {
         const analyser = context.createAnalyser()
         analyser.fftSize = 256
         analyser.connect(context.destination)
+        const onStateChange = () => {
+          const current = playbackRef.current
+          if (!current || current.disposed || current.context !== context) return
+          if (!isBlockedState(context.state)) clearBlocked(current)
+        }
+        if (typeof context.addEventListener === 'function') {
+          context.addEventListener('statechange', onStateChange)
+        }
         playbackRef.current = {
           context, analyser, keepAlive: startKeepAlive(context), samples: new Uint8Array(analyser.fftSize),
           sources: new Set(), queue: Promise.resolve(), nextStart: 0, generation: 0, disposed: false,
+          onStateChange, blockTimer: null,
         }
       } catch (err) {
         console.error('Failed to create AudioContext:', err)
@@ -53,8 +117,20 @@ export function useExamAudio() {
     const { context, analyser } = playback
     const generation = playback.generation
     // A browser may require a user gesture before sound can begin.
-    if (context.state === 'suspended') {
-      void context.resume().catch((error) => console.warn('Audio needs a user gesture:', error))
+    if (isBlockedState(context.state)) {
+      void context.resume()
+        .then(() => {
+          if (!playback.disposed && !isBlockedState(context.state)) {
+            clearBlocked(playback)
+          }
+        })
+        .catch((error) => {
+          console.warn('Audio needs a user gesture:', error)
+          if (!playback.disposed && playback.generation === generation && isBlockedState(context.state)) {
+            clearBlockTimer(playback)
+            setAudioBlocked(true)
+          }
+        })
     }
     playback.queue = playback.queue.then(async () => {
       if (playback.disposed || playback.generation !== generation) {
@@ -66,6 +142,11 @@ export function useExamAudio() {
       if (playback.disposed || playback.generation !== generation) {
         notifyDone()
         return
+      }
+      if (isBlockedState(context.state)) {
+        scheduleBlockedCheck(playback, generation)
+      } else {
+        clearBlocked(playback)
       }
       const source = context.createBufferSource()
       source.buffer = buffer
@@ -93,13 +174,14 @@ export function useExamAudio() {
       if (!playback.disposed) console.error('Failed to play exam audio:', error)
       notifyDone()
     })
-  }, [])
+  }, [clearBlocked, scheduleBlockedCheck])
 
   /** Silence everything now; each stopped or pending clip still reports done once. */
   const stopAudio = useCallback(() => {
     const playback = playbackRef.current
     if (!playback || playback.disposed) return
     playback.generation += 1
+    clearBlocked(playback)
     for (const source of [...playback.sources]) {
       const ended = source.onended
       source.onended = null
@@ -112,7 +194,7 @@ export function useExamAudio() {
       ended?.call(source, new Event('ended'))
     }
     playback.nextStart = 0
-  }, [])
+  }, [clearBlocked])
 
   const getOutputVolume = useCallback(() => {
     const playback = playbackRef.current
@@ -124,21 +206,21 @@ export function useExamAudio() {
   }, [])
 
   useEffect(() => {
-    const resume = () => {
-      const context = playbackRef.current?.context
-      if (context?.state === 'suspended') {
-        void context.resume().catch((error) => console.warn('Could not resume exam audio:', error))
-      }
-    }
-    window.addEventListener('pointerdown', resume)
-    window.addEventListener('keydown', resume)
+    window.addEventListener('pointerdown', unlockAudio)
+    window.addEventListener('pointerup', unlockAudio)
+    window.addEventListener('keydown', unlockAudio)
     return () => {
-      window.removeEventListener('pointerdown', resume)
-      window.removeEventListener('keydown', resume)
+      window.removeEventListener('pointerdown', unlockAudio)
+      window.removeEventListener('pointerup', unlockAudio)
+      window.removeEventListener('keydown', unlockAudio)
       const playback = playbackRef.current
       playbackRef.current = null
       if (!playback) return
       playback.disposed = true
+      clearBlockTimer(playback)
+      if (typeof playback.context.removeEventListener === 'function') {
+        playback.context.removeEventListener('statechange', playback.onStateChange)
+      }
       for (const source of playback.sources) {
         source.onended = null
         source.stop()
@@ -152,9 +234,9 @@ export function useExamAudio() {
       playback.analyser.disconnect()
       void playback.context.close().catch((error) => console.warn('Could not close exam audio:', error))
     }
-  }, [])
+  }, [unlockAudio])
 
-  return { playAudio, stopAudio, getOutputVolume }
+  return { playAudio, stopAudio, getOutputVolume, audioBlocked, unlockAudio }
 }
 
 /** Bypasses the analyser so the visualizer still reads true silence between clips. */
