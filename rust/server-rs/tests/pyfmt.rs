@@ -3,6 +3,9 @@
 //!
 //! - `pyunicode.json` over every code point (`tests/fixtures/generate_pyunicode.py`).
 //! - `pyfmt_cases.json` over values (`tests/fixtures/generate_pyfmt_cases.py`).
+//!
+//! Both fixtures are Python output, committed apart from this file and never edited by hand; each
+//! generator's header gives the command that regenerates its fixture byte for byte.
 
 use std::collections::{BTreeMap, BTreeSet};
 
