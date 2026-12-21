@@ -1,0 +1,6 @@
+# Cases the port does not match yet, one `<function> <case>` per line; the case is the hash
+# `rust-anything diff --redact` prints for its arguments. `diff` and `gate` count a listed case
+# that fails as a known failure. A listed case that passes fails the gate until its line is
+# deleted (`rust-anything diff --prune-known-failures` deletes every such line).
+speakable_text ad92b3bb97b6ccfd  # speakable_text("./x/**/*.jsonab", {"$object":{"$module":"soc...
+speakable_text f78bc09c7da2b6ce  # speakable_text("﻿bom./x/**/*.json", {"$object":{"$module":"s...

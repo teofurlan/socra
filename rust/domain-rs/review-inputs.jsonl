@@ -1,0 +1,24 @@
+{"fn": "describe", "args": [{"op": "insert", "bucket": 1, "key": 1, "hash": 1, "position": 0, "collision": {"$num": "-0"}}]}
+{"fn": "describe", "args": [{"op": "swap", "indexes": {"0": 1, "1": 2}}]}
+{"fn": "describe", "args": [{"op": "insert", "key": 5, "path": {"$tuple": [3, 5]}}]}
+{"fn": "describe", "args": [{"op": "insert", "key": 5, "path": {"a": 1}}]}
+{"fn": "describe", "args": [{"op": "compare", "indexes": [0, 1, 2], "result": "less"}]}
+{"fn": "describe", "args": [{"op": "compare", "indexes": {"$set": [0, 1]}, "result": "less"}]}
+{"fn": "item_problem", "args": [{"$int": "1000000000000000000000000000000000000000"}]}
+{"fn": "item_problem", "args": [{"$int": "-1000000000000000000000000000000000000000"}]}
+{"fn": "hash_value", "args": ["charSum", {"$set": ["a", "b"]}]}
+{"fn": "hash_value", "args": ["charSum", {"$bytes": [97, 98]}]}
+{"fn": "hash_value", "args": ["mod", {"$int": "1000000000000000000000000000000000000000"}]}
+{"fn": "initial_state", "args": [{"kind": "array", "items": {"$set": [1, 2]}}]}
+{"fn": "speech_segments", "args": ["hola a", {"$tuple": ["a"]}]}
+{"fn": "speech_segments", "args": ["x", {"$num": "NaN"}]}
+{"fn": "speech_segments", "args": ["x", [["a"]]]}
+{"fn": "speech_segments", "args": ["x", [[]]]}
+{"fn": "speech_segments", "args": ["x", [{"a": 1}]]}
+{"fn": "scene_guide", "args": ["\u0378"]}
+{"fn": "scene_guide", "args": ["\ud804\udcbd"]}
+{"fn": "scene_guide", "args": ["\ud834\udd73"]}
+{"fn": "speakable_text", "args": ["ver \u0345https://example.com/docs ahora"]}
+{"fn": "spoken_command", "args": ["\u00a0pausa", ["pause"]]}
+{"fn": "spoken_command", "args": ["\ufeffpausa", ["pause"]]}
+{"fn": "spoken_command", "args": ["\r\n\tpausa\u000b", ["pause"]]}

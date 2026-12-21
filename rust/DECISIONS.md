@@ -90,3 +90,36 @@ in Python.
 
 Consequences: The domain gate is a weaker pass, and every report quotes it. The bindings are
 deleted at the lift (ADR-003), where the Rust caller passes the paths by `&mut` and the gap closes.
+
+## ADR-007: Record, diff and gate with SOCRA_LANGUAGE=es
+
+Status: accepted (2026-12-20)
+
+Context: The domain reads `SOCRA_LANGUAGE` once at import and picks the language's phrases,
+polite words and abbreviations from it (default `en`). The machine that recorded `domain-rs` has
+`SOCRA_LANGUAGE=es` set, so every recorded case ran in Spanish. Without the variable, the port
+runs in English and 231 of 4804 cases differ (4571 match). With it, 4802/4804 match.
+
+Decision: `record`, `diff` and `gate` run with `SOCRA_LANGUAGE=es`, next to
+`RUST_ANYTHING_PYTHON` (ADR-005). The crate's own Rust tests do not depend on the variable: a test
+of language-specific behavior asserts the result for whichever language is active.
+
+Consequences: The recordings pin the Spanish behavior only. English-specific paths are covered by
+the Rust tests and the Python suite, not by recorded cases; a second recording in English is open.
+
+## ADR-008: A unit's bridge ports only what a recording can verify
+
+Status: accepted (2026-12-20)
+
+Context: `bridge` ported 19 functions and the `SentenceSplitter` class of `domain/`. It kept 14
+public functions and about 45 classes in Python, because a recording cannot hold them: dataclasses,
+class-instance arguments or returns, and callable parameters. `rust/domain-rs/README.md` lists each
+kept item with its reason. Of those, only `render_seed` and `validate_targets` were kept by hand
+(`--keep`); `bridge` kept the rest on its own.
+
+Decision: A wave counts as done when its recordable surface passes `gate`. The kept items stay in
+Python until the lift of the unit that calls them. They are then written in Rust by hand and pinned
+by Rust tests and the Python suite, not by recorded cases.
+
+Consequences: About a third of the domain's public functions, and all of its dataclasses, still run
+in Python after wave 0. `MAP.md` reports both numbers for each unit.

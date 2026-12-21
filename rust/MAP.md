@@ -14,6 +14,8 @@ plan and the claims.
 - ADR-004: pytest and Rust integration tests cover WebSocket, MCP stdio and audio.
 - ADR-005: record with the server's own Python (`server/.venv`, CPython 3.14.6).
 - ADR-006: two `speakable_text` write-back cases are known failures (user's call).
+- ADR-007: record, diff and gate with `SOCRA_LANGUAGE=es`.
+- ADR-008: a unit's bridge ports only what a recording can verify; the rest waits for the lift.
 
 ## Units
 
@@ -21,7 +23,7 @@ Waves from `rust-anything analyze . --whole-app --lang python --include 'server/
 
 | Wave | Unit | Lines | State |
 | ---: | --- | ---: | --- |
-| 0 | `server/src/socra_server/domain/` | 2863 | done 2026-12-20: crate `domain-rs`, gate passed with 2 known failures (ADR-006), 4802/4804; `render_seed` and `validate_targets` kept in Python (class-instance arguments) |
+| 0 | `server/src/socra_server/domain/` | 2863 | recordable surface done 2026-12-20: crate `domain-rs` ports 19 functions and `SentenceSplitter`, gate passed with 2 known failures (ADR-006), 4802/4804 with `SOCRA_LANGUAGE=es` (ADR-007); 14 functions and about 45 classes stay in Python until the lift (ADR-008, listed in `domain-rs/README.md`) |
 | 1 | `server/src/socra_server/ports.py` | 121 | open |
 | 1 | `server/src/socra_server/walkthrough.py` | 229 | open |
 | 2 | `server/src/socra_server/agent_registry.py` | 51 | open |
@@ -48,6 +50,7 @@ Waves from `rust-anything analyze . --whole-app --lang python --include 'server/
   `soundfile`, `huggingface-hub` (waiting on research).
 - Checkpoints: when to stop for the user's go-ahead (proposed: after each wave).
 - Cutover: switch at once, or run the Rust server beside the Python one first.
+- Recordings in English: `domain-rs` only pins the Spanish behavior (ADR-007).
 
 ## Out of scope
 

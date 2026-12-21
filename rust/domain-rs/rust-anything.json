@@ -1,0 +1,776 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "server/src/socra_server/domain/",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "domain-rs",
+  "exports": [
+    {
+      "name": "spoken_command",
+      "file": "server/src/socra_server/domain/commands.py",
+      "line": 14,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "names",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "load_glossary",
+      "file": "server/src/socra_server/domain/glossary.py",
+      "line": 29,
+      "params": [
+        {
+          "name": "path",
+          "ts_type": "pypath | string | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None"
+        }
+      ],
+      "returns": "Record<string, string>",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "speech_segments",
+      "file": "server/src/socra_server/domain/glossary.py",
+      "line": 52,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "terms",
+          "ts_type": "Record<string, string>",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Record<string, string>[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "retry_prompt",
+      "file": "server/src/socra_server/domain/handoff.py",
+      "line": 50,
+      "params": [
+        {
+          "name": "missing",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "normalize",
+      "file": "server/src/socra_server/domain/options.py",
+      "line": 34,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "match_option",
+      "file": "server/src/socra_server/domain/options.py",
+      "line": 49,
+      "params": [
+        {
+          "name": "transcript",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "options",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "parse_options",
+      "file": "server/src/socra_server/domain/options.py",
+      "line": 88,
+      "params": [
+        {
+          "name": "options",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "multiple",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "tuple",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "describe",
+      "file": "server/src/socra_server/domain/prediction.py",
+      "line": 35,
+      "params": [
+        {
+          "name": "last",
+          "ts_type": "dict",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "scene_guide",
+      "file": "server/src/socra_server/domain/scene_guide.py",
+      "line": 128,
+      "params": [
+        {
+          "name": "topic",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "split_sentences",
+      "file": "server/src/socra_server/domain/sentences.py",
+      "line": 57,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "speakable_text",
+      "file": "server/src/socra_server/domain/speakable.py",
+      "line": 103,
+      "params": [
+        {
+          "name": "markdown",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "paths",
+          "ts_type": "SpokenPaths | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "item_problem",
+      "file": "server/src/socra_server/domain/structures.py",
+      "line": 59,
+      "params": [
+        {
+          "name": "value",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "initial_state",
+      "file": "server/src/socra_server/domain/structures.py",
+      "line": 106,
+      "params": [
+        {
+          "name": "params",
+          "ts_type": "dict",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "State",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "hash_value",
+      "file": "server/src/socra_server/domain/structures.py",
+      "line": 217,
+      "params": [
+        {
+          "name": "rule",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "key",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "int",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "reduce",
+      "file": "server/src/socra_server/domain/structures.py",
+      "line": 330,
+      "params": [
+        {
+          "name": "state",
+          "ts_type": "State",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "op",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "args",
+          "ts_type": "Args",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "State",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "parse_args",
+      "file": "server/src/socra_server/domain/structures.py",
+      "line": 344,
+      "params": [
+        {
+          "name": "params",
+          "ts_type": "dict",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "op",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "raw",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "tuple",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "sound_key",
+      "file": "server/src/socra_server/domain/vocabulary.py",
+      "line": 32,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "correct_terms",
+      "file": "server/src/socra_server/domain/vocabulary.py",
+      "line": 44,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "terms",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "parse_command",
+      "file": "server/src/socra_server/domain/walkthrough.py",
+      "line": 123,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Command | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [
+    {
+      "name": "SentenceSplitter",
+      "file": "server/src/socra_server/domain/sentences.py",
+      "line": 34,
+      "constructor": [],
+      "methods": [
+        {
+          "name": "feed",
+          "file": "server/src/socra_server/domain/sentences.py",
+          "line": 38,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "flush",
+          "file": "server/src/socra_server/domain/sentences.py",
+          "line": 51,
+          "params": [],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ],
+      "blocker": null
+    }
+  ],
+  "js_only": [
+    {
+      "name": "AgentSelection",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 11,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `backend`, public class attribute `model`"
+    },
+    {
+      "name": "ModelOption",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 19,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `id`, public class attribute `label`"
+    },
+    {
+      "name": "CommandOption",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 25,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `description`, public class attribute `hint`, public class attribute `name`"
+    },
+    {
+      "name": "BackendStatus",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 34,
+      "reason": "class: `@property` method `ready`, decorated with `@dataclasses.dataclass`, public class attribute `message`, public class attribute `state`"
+    },
+    {
+      "name": "BackendInfo",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 46,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `id`, public class attribute `label`, public class attribute `models`, public class attribute `status`, public class attribute `supports_modes`"
+    },
+    {
+      "name": "PermissionRequest",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 57,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `detail`, public class attribute `request_id`, public class attribute `title`, public class attribute `tool`"
+    },
+    {
+      "name": "TextDelta",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 71,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `spoken`, public class attribute `text`"
+    },
+    {
+      "name": "TextChunk",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 81,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `text`"
+    },
+    {
+      "name": "ToolActivity",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 90,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `path`, public class attribute `summary`, public class attribute `tool`"
+    },
+    {
+      "name": "ReplyDone",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 100,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `text`"
+    },
+    {
+      "name": "AgentError",
+      "file": "server/src/socra_server/domain/agent.py",
+      "line": 107,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `message`"
+    },
+    {
+      "name": "Card",
+      "file": "server/src/socra_server/domain/decks.py",
+      "line": 33,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `answer_images`, public class attribute `answer_missing_images`, public class attribute `answer`, public class attribute `deck`, public class attribute `id`, public class attribute `question_images`, public class attribute `question_missing_images`, public class attribute `question`"
+    },
+    {
+      "name": "Deck",
+      "file": "server/src/socra_server/domain/decks.py",
+      "line": 58,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `cards`, public class attribute `id`, public class attribute `name`, public class attribute `skipped`"
+    },
+    {
+      "name": "DeckExam",
+      "file": "server/src/socra_server/domain/decks.py",
+      "line": 97,
+      "reason": "class: `@property` method `remaining`, `@property` method `total`, public attribute `deck` set by `__init__`"
+    },
+    {
+      "name": "InvalidSummary",
+      "file": "server/src/socra_server/domain/handoff.py",
+      "line": 28,
+      "reason": "class: inherits from ValueError, public attribute `missing` set by `__init__`"
+    },
+    {
+      "name": "HandoffSummary",
+      "file": "server/src/socra_server/domain/handoff.py",
+      "line": 37,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `decisions`, public class attribute `goal`, public class attribute `open_items`, public class attribute `user_doubts`"
+    },
+    {
+      "name": "Turn",
+      "file": "server/src/socra_server/domain/handoff.py",
+      "line": 45,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `reply`, public class attribute `user`"
+    },
+    {
+      "name": "SessionFacts",
+      "file": "server/src/socra_server/domain/handoff.py",
+      "line": 101,
+      "reason": "class: public attribute `exam_results` set by `__init__`, public attribute `files_touched` set by `__init__`, public attribute `permissions` set by `__init__`, public attribute `tools_used` set by `__init__`"
+    },
+    {
+      "name": "UnknownMode",
+      "file": "server/src/socra_server/domain/modes.py",
+      "line": 25,
+      "reason": "class: inherits from ValueError"
+    },
+    {
+      "name": "Mode",
+      "file": "server/src/socra_server/domain/modes.py",
+      "line": 30,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `after_pending`, public class attribute `id`, public class attribute `instructions`, public class attribute `label`, public class attribute `opening`, public class attribute `tools`"
+    },
+    {
+      "name": "Prediction",
+      "file": "server/src/socra_server/domain/prediction.py",
+      "line": 21,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `object`, public class attribute `outcome`, public class attribute `state`"
+    },
+    {
+      "name": "ActionSpec",
+      "file": "server/src/socra_server/domain/scene.py",
+      "line": 119,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `apply`, public class attribute `parse`"
+    },
+    {
+      "name": "Primitive",
+      "file": "server/src/socra_server/domain/scene.py",
+      "line": 127,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `actions_for`, public class attribute `actions`, public class attribute `initial_state`, public class attribute `name`, public class attribute `parse_params`"
+    },
+    {
+      "name": "SceneStep",
+      "file": "server/src/socra_server/domain/scene.py",
+      "line": 663,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `id`, public class attribute `say`"
+    },
+    {
+      "name": "SceneObject",
+      "file": "server/src/socra_server/domain/scene.py",
+      "line": 669,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `hidden`, public class attribute `id`, public class attribute `params`, public class attribute `primitive`"
+    },
+    {
+      "name": "SceneAction",
+      "file": "server/src/socra_server/domain/scene.py",
+      "line": 677,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `action`, public class attribute `object`, public class attribute `params`"
+    },
+    {
+      "name": "Cue",
+      "file": "server/src/socra_server/domain/scene.py",
+      "line": 684,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `actions`, public class attribute `at`"
+    },
+    {
+      "name": "Scene",
+      "file": "server/src/socra_server/domain/scene.py",
+      "line": 690,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `cues`, public class attribute `objects`, public class attribute `states`, public class attribute `steps`, public class attribute `title`, public class attribute `version`"
+    },
+    {
+      "name": "ExamSession",
+      "file": "server/src/socra_server/domain/session.py",
+      "line": 12,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public attribute `mode` set by `set_mode`, public attribute `pending_answer_index` set by `clear_answer`, public attribute `pending_answer_index` set by `set_question`, public attribute `pending_answer_index` set by `store_answer`, public attribute `pending_answer` set by `clear_answer`, public attribute `pending_answer` set by `set_question`, public attribute `pending_answer` set by `store_answer`, public attribute `pending_choice` set by `clear_answer`, public attribute `pending_choice` set by `set_question`, public attribute `pending_choice` set by `store_answer`, public attribute `question_code` set by `set_question`, public attribute `question_id` set by `set_question`, public attribute `question_index` set by `set_question`, public attribute `question_multiple` set by `set_question`, public attribute `question_numbered` set by `set_question`, public attribute `question_options` set by `set_question`, public attribute `question_text` set by `set_question`, public attribute `question_total` set by `set_question`, public attribute `turn_state` set by `set_turn_state`, public class attribute `mode`, public class attribute `pending_answer_index`, public class attribute `pending_answer`, public class attribute `pending_choice`, public class attribute `question_code`, public class attribute `question_id`, public class attribute `question_index`, public class attribute `question_multiple`, public class attribute `question_numbered`, public class attribute `question_options`, public class attribute `question_text`, public class attribute `question_total`, public class attribute `turn_state`"
+    },
+    {
+      "name": "StudyQueue",
+      "file": "server/src/socra_server/domain/spaced_repetition.py",
+      "line": 25,
+      "reason": "class: decorated with `@dataclass`, public class attribute `due`, public class attribute `new`"
+    },
+    {
+      "name": "SpokenPaths",
+      "file": "server/src/socra_server/domain/speakable.py",
+      "line": 71,
+      "reason": "class: decorated with `@dataclass`"
+    },
+    {
+      "name": "Language",
+      "file": "server/src/socra_server/domain/speech.py",
+      "line": 27,
+      "reason": "class: decorated with `@dataclass`, public class attribute `abbreviations`, public class attribute `code`, public class attribute `command_phrases`, public class attribute `english_terms`, public class attribute `name`, public class attribute `polite_words`, public class attribute `silence_hallucinations`, public class attribute `voice_id`, public class attribute `voice_label`, public class attribute `voice_length_scale`, public class attribute `voice_model`, public class attribute `voice_speaker`"
+    },
+    {
+      "name": "StructureError",
+      "file": "server/src/socra_server/domain/structures.py",
+      "line": 44,
+      "reason": "class: inherits from ValueError"
+    },
+    {
+      "name": "Voice",
+      "file": "server/src/socra_server/domain/voices.py",
+      "line": 16,
+      "reason": "class: decorated with `@dataclass`, public class attribute `id`, public class attribute `label`, public class attribute `length_scale`, public class attribute `model`, public class attribute `speaker`"
+    },
+    {
+      "name": "SpeakingSpeed",
+      "file": "server/src/socra_server/domain/voices.py",
+      "line": 47,
+      "reason": "class: decorated with `@dataclass`, public class attribute `id`, public class attribute `label`, public class attribute `multiplier`"
+    },
+    {
+      "name": "WalkthroughStep",
+      "file": "server/src/socra_server/domain/walkthrough.py",
+      "line": 21,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `lines`, public class attribute `say`"
+    },
+    {
+      "name": "Walkthrough",
+      "file": "server/src/socra_server/domain/walkthrough.py",
+      "line": 27,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public class attribute `code`, public class attribute `language`, public class attribute `steps`"
+    },
+    {
+      "name": "StepCursor",
+      "file": "server/src/socra_server/domain/walkthrough.py",
+      "line": 133,
+      "reason": "class: decorated with `@dataclasses.dataclass`, public attribute `index` set by `apply`, public class attribute `index`, public class attribute `total`"
+    },
+    {
+      "name": "parse_summary",
+      "file": "server/src/socra_server/domain/handoff.py",
+      "line": 73,
+      "reason": "returns an instance of `HandoffSummary`, which would cross as plain data, not as the class"
+    },
+    {
+      "name": "last_turns",
+      "file": "server/src/socra_server/domain/handoff.py",
+      "line": 94,
+      "reason": "returns an instance of `Turn`, which would cross as plain data, not as the class"
+    },
+    {
+      "name": "render_seed",
+      "file": "server/src/socra_server/domain/handoff.py",
+      "line": 126,
+      "reason": "takes Mode, SessionFacts, HandoffSummary and Turn instances; a recording cannot hold them"
+    },
+    {
+      "name": "get_mode",
+      "file": "server/src/socra_server/domain/modes.py",
+      "line": 177,
+      "reason": "returns an instance of `Mode`, which would cross as plain data, not as the class"
+    },
+    {
+      "name": "validate_targets",
+      "file": "server/src/socra_server/domain/pointing.py",
+      "line": 101,
+      "reason": "takes a Scene instance; a recording cannot hold it"
+    },
+    {
+      "name": "predict",
+      "file": "server/src/socra_server/domain/prediction.py",
+      "line": 72,
+      "reason": "returns an instance of `Prediction`, which would cross as plain data, not as the class"
+    },
+    {
+      "name": "parse_scene",
+      "file": "server/src/socra_server/domain/scene.py",
+      "line": 888,
+      "reason": "returns an instance of `Scene`, which would cross as plain data, not as the class"
+    },
+    {
+      "name": "scene_from_walkthrough",
+      "file": "server/src/socra_server/domain/scene.py",
+      "line": 922,
+      "reason": "returns an instance of `Scene`, which would cross as plain data, not as the class"
+    },
+    {
+      "name": "study_queue",
+      "file": "server/src/socra_server/domain/spaced_repetition.py",
+      "line": 32,
+      "reason": "calls its parameter `due_of`: a callable"
+    },
+    {
+      "name": "count_due_by",
+      "file": "server/src/socra_server/domain/spaced_repetition.py",
+      "line": 49,
+      "reason": "calls its parameter `due_of`: a callable"
+    },
+    {
+      "name": "resolve_language",
+      "file": "server/src/socra_server/domain/speech.py",
+      "line": 97,
+      "reason": "returns an instance of `Language`, which would cross as plain data, not as the class"
+    },
+    {
+      "name": "get_voice",
+      "file": "server/src/socra_server/domain/voices.py",
+      "line": 39,
+      "reason": "returns an instance of `Voice`, which would cross as plain data, not as the class"
+    },
+    {
+      "name": "get_speaking_speed",
+      "file": "server/src/socra_server/domain/voices.py",
+      "line": 65,
+      "reason": "returns an instance of `SpeakingSpeed`, which would cross as plain data, not as the class"
+    },
+    {
+      "name": "parse_walkthrough",
+      "file": "server/src/socra_server/domain/walkthrough.py",
+      "line": 56,
+      "reason": "returns an instance of `Walkthrough`, which would cross as plain data, not as the class"
+    }
+  ],
+  "messages": true,
+  "end_state": "scaffold"
+}

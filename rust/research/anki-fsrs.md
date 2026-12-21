@@ -173,7 +173,7 @@ Field numbers confirmed in Anki's schema [V, https://github.com/ankitects/anki/b
 
 **`reviews.json`**: `json.dump(reviews, fh, indent=2, sort_keys=True)` through an `os.fdopen(fd, "w", encoding="utf-8")` handle.
 - Default `ensure_ascii=True`; keys sorted at every level, so a schedule is written `card_id, difficulty, due, last_review, stability, state, step`.
-- A file-level newline translation does not apply (no raw `\n` in the middle of values; the `indent` newlines are written with `\n` by `json`, and text mode on Windows turns them into `\r\n` [I: `os.fdopen(fd, "w")` with no `newline=` argument uses the platform newline on Windows. A byte-identical Rust writer on Windows must emit `\r\n` between lines of `reviews.json`. Verify by hexdumping a file produced on Windows [G: not run]].)
+- Newlines: the `indent` newlines are written as `\n` by `json`, and text mode on Windows turns them into `\r\n` (`os.fdopen(fd, "w")` with no `newline=` argument uses the platform newline) [I]. A byte-identical Rust writer on Windows must emit `\r\n` between the lines of `reviews.json`; the byte-parity tests in section 4 should hexdump a file written on Windows [G: not run].
 - No trailing newline.
 
 ### 3.2 Verified Python vs `serde_json` differences [V, ran both; serde_json 1.x with `float_roundtrip`]
