@@ -14,6 +14,7 @@ plan and the claims.
 - ADR-004: pytest and Rust integration tests cover WebSocket, MCP stdio and audio.
 - ADR-005: record with the server's own Python (`server/.venv`, CPython 3.14.6).
 - ADR-006: two `speakable_text` write-back cases are known failures (user's call).
+- ADR-007: record, diff and gate with `SOCRA_LANGUAGE=es`.
 
 ## Units
 
@@ -48,6 +49,7 @@ Waves from `rust-anything analyze . --whole-app --lang python --include 'server/
   `soundfile`, `huggingface-hub` (waiting on research).
 - Checkpoints: when to stop for the user's go-ahead (proposed: after each wave).
 - Cutover: switch at once, or run the Rust server beside the Python one first.
+- Recordings in English: `domain-rs` only pins the Spanish behavior (ADR-007).
 
 ## Out of scope
 

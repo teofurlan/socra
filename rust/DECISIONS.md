@@ -90,3 +90,19 @@ in Python.
 
 Consequences: The domain gate is a weaker pass, and every report quotes it. The bindings are
 deleted at the lift (ADR-003), where the Rust caller passes the paths by `&mut` and the gap closes.
+
+## ADR-007: Record, diff and gate with SOCRA_LANGUAGE=es
+
+Status: accepted (2026-12-20)
+
+Context: The domain reads `SOCRA_LANGUAGE` once at import and picks the language's phrases,
+polite words and abbreviations from it (default `en`). The machine that recorded `domain-rs` has
+`SOCRA_LANGUAGE=es` set, so every recorded case ran in Spanish. Without the variable, the port
+runs in English and 231 of 4804 cases differ (4571 match). With it, 4802/4804 match.
+
+Decision: `record`, `diff` and `gate` run with `SOCRA_LANGUAGE=es`, next to
+`RUST_ANYTHING_PYTHON` (ADR-005). The crate's own Rust tests do not depend on the variable: a test
+of language-specific behavior asserts the result for whichever language is active.
+
+Consequences: The recordings pin the Spanish behavior only. English-specific paths are covered by
+the Rust tests and the Python suite, not by recorded cases; a second recording in English is open.
