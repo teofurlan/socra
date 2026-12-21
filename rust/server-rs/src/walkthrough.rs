@@ -311,7 +311,9 @@ impl WalkthroughRunner {
     /// `ended` message and sets no `idle` state (the runner is still reset). Aborting is the
     /// second-level escape that a second `cancel()` is in Python. When closing the page fails on
     /// the cancel path, [`RunError::EndFailed`] comes back instead of [`RunError::Cancelled`], as
-    /// the failure escapes in Python.
+    /// the failure escapes in Python. A cancel that lands while a failure is being closed (the
+    /// `error` close) still yields [`RunError::Cancelled`] instead of the `error` result, with the
+    /// close sent as far as it runs without suspending.
     pub async fn run(
         &self,
         scene: Arc<dyn Scene>,
@@ -467,9 +469,13 @@ impl WalkthroughRunner {
 
     /// A step failed: log it, close the panel and return the `error` result.
     ///
-    /// A cancellation while closing escapes as [`RunError::Cancelled`] with no `stopped` message:
-    /// in Python the `CancelledError` is raised inside the `except Exception` block, which the
-    /// sibling `except CancelledError` does not see.
+    /// The close is polled before the token is checked, like Python, where `_end("error")` runs
+    /// until its first real suspension even when `_must_cancel` is already set. A cancel that is
+    /// already pending therefore still lets `end` send what it can without suspending; if `end`
+    /// suspends, the cancel interrupts it (no further messages), and if it completes, the
+    /// cancellation still wins. Either way the caller gets [`RunError::Cancelled`] and no
+    /// `stopped` message: in Python the `CancelledError` arrives inside the `except Exception`
+    /// block, which the sibling `except CancelledError` does not see.
     async fn close_failed(
         &self,
         err: RunError,
@@ -481,8 +487,11 @@ impl WalkthroughRunner {
         error!(error = %err, "{what} at step {at}");
         tokio::select! {
             biased;
-            () = cancel.cancelled() => return Err(RunError::Cancelled),
             ended = self.end("error") => ended.map_err(RunError::EndFailed)?,
+            () = cancel.cancelled() => return Err(RunError::Cancelled),
+        }
+        if cancel.is_cancelled() {
+            return Err(RunError::Cancelled);
         }
         Ok(json!({"status": "error", "step": at, "total": total, "message": err.to_string()}))
     }

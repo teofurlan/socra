@@ -109,6 +109,9 @@ struct Page {
     fail_duration: AtomicBool,
     /// Fails the next `set_state` with this state (after recording it), once.
     fail_state: Mutex<Option<String>>,
+    /// Cancels this token inside the next `set_state` with this state, then fails it (Python's
+    /// `task.cancel()` followed by a raise).
+    cancel_in_state: Mutex<Option<(String, CancellationToken)>>,
     /// Makes the synthesizer panic.
     synth_panic: AtomicBool,
     /// Replaces the synthesized bytes.
@@ -171,6 +174,20 @@ impl WalkthroughIo for Page {
 
     async fn set_state(&self, state: &str) -> Result<(), BoxError> {
         self.states.lock().unwrap().push(state.to_owned());
+        let cancelling = {
+            let mut slot = self.cancel_in_state.lock().unwrap();
+            match slot.take() {
+                Some((on, token)) if on == state => Some(token),
+                other => {
+                    *slot = other;
+                    None
+                }
+            }
+        };
+        if let Some(token) = cancelling {
+            token.cancel();
+            return Err(format!("state {state} failed").into());
+        }
         let mut failing = self.fail_state.lock().unwrap();
         if failing.as_deref() == Some(state) {
             *failing = None;
@@ -200,6 +217,7 @@ impl Page {
             slow_reason: Mutex::new(None),
             fail_duration: AtomicBool::new(false),
             fail_state: Mutex::new(None),
+            cancel_in_state: Mutex::new(None),
             synth_panic: AtomicBool::new(false),
             synth_bytes: Mutex::new(None),
             duration: Mutex::new(None),
@@ -1413,4 +1431,43 @@ async fn back_or_next_during_a_replay_ends_it_stopped_on_its_step() {
         assert_eq!(ended_reasons(&page), ["stopped"]);
         assert_eq!(page.steps_heard(), [2]);
     }
+}
+
+// --- a cancel that is already pending when the `error` close starts ---------------------------
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_pending_when_the_error_close_starts_still_sends_it_like_python() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+    let token = CancellationToken::new();
+    *page.cancel_in_state.lock().unwrap() = Some(("speaking".into(), token.clone()));
+
+    let result = spawn_run_with(&runner, make_walkthrough(2), &token)
+        .await
+        .unwrap();
+
+    // Python: the page gets `ended/error` and `idle`, and awaiting the task raises CancelledError.
+    assert!(matches!(result, Err(RunError::Cancelled)), "{result:?}");
+    assert_eq!(ended_reasons(&page), ["error"]);
+    assert_eq!(*page.states.lock().unwrap(), ["speaking", "idle"]);
+    assert!(!runner.active());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_pending_while_the_error_close_suspends_interrupts_it_like_python() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+    let token = CancellationToken::new();
+    *page.cancel_in_state.lock().unwrap() = Some(("speaking".into(), token.clone()));
+    *page.slow_reason.lock().unwrap() = Some("error".into());
+
+    let result = spawn_run_with(&runner, make_walkthrough(2), &token)
+        .await
+        .unwrap();
+
+    // Python: `ended/error` is sent, the sleep inside `send` is cancelled, `idle` is never set.
+    assert!(matches!(result, Err(RunError::Cancelled)), "{result:?}");
+    assert_eq!(ended_reasons(&page), ["error"]);
+    assert_eq!(*page.states.lock().unwrap(), ["speaking"]);
+    assert!(!runner.active());
 }

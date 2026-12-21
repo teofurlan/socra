@@ -31,8 +31,12 @@ differences; each is also marked `Rust:` in the source.
   a second `cancel()` is in Python. Callers cancel through the token, not by aborting the task.
 - **`EndFailed` replaces `Cancelled`.** When `end` fails on the cancel path, `Err(EndFailed)` comes
   back, as the failure escapes `run` in Python instead of the `CancelledError`.
-- **Cancel while the `error` close is sent.** `Err(Cancelled)`, with no `stopped` message: the same
-  as Python, where the `CancelledError` is raised inside the `except Exception` block.
+- **Cancel while the `error` close is sent, or already pending when it starts.** `Err(Cancelled)`
+  instead of the `error` result, with no `stopped` message: the same as Python, where the
+  `CancelledError` is raised inside the `except Exception` block. The close runs first, as in
+  Python: with a cancel already pending, `ended/error` and `idle` still reach the page when `send`
+  and `set_state` do not suspend; when `send` suspends, the cancel interrupts it (`ended/error`
+  sent, no `idle`). Checked on CPython 3.14 and pinned by two tests.
 - **Cancel while `end("completed")` is sent.** The page gets `ended/completed`, then
   `ended/stopped`, and `run` returns `Err(Cancelled)`: the same as Python (pinned by a test).
 - **`replay` takes `index: usize`.** Python accepts a negative index, which wraps; the caller must
