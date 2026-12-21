@@ -11,8 +11,8 @@ diff against. Each module is pinned by Rust tests translated from the unit's pyt
 | `walkthrough` | `server/src/socra_server/walkthrough.py` | `server/tests/test_walkthrough_runner.py` |
 | `agent_registry` | `server/src/socra_server/agent_registry.py` | `server/tests/test_agent_registry.py` |
 | `domain::agent` | `server/src/socra_server/domain/agent.py` (dataclasses) | |
-| `pyfmt` | Python's `str()`, `int()`, truthiness, `strip()` and `repr()` over JSON values (new; the handlers need them) | `tests/socra_tools.rs` (against `pyunicode.json`, `pyfmt_cases.json`) |
-| `socra_tools` | `server/src/socra_server/socra_tools.py` | `server/tests/test_socra_tools.py`, the `socra_tools` tests of `test_deck_exam_mode.py`, `test_deck_review.py`, `test_agent_scene.py` (list in `tests/socra_tools.rs`) |
+| `pyfmt` | Python's `str()`, `int()`, truthiness, `strip()` and `repr()` over JSON values (new; the handlers need them) | `tests/pyfmt.rs` (against `pyunicode.json`, `pyfmt_cases.json`) |
+| `socra_tools` | `server/src/socra_server/socra_tools.py` | `server/tests/test_socra_tools.py`, the `socra_tools` tests of `test_deck_exam_mode.py`, `test_deck_review.py`, `test_agent_scene.py` (list in `tests/socra_tools.rs`); the Python case matrices in `tests/socra_tools_matrix.rs` |
 | `domain::modes` | `server/src/socra_server/domain/modes.py` (`Mode`, the tool ids, the catalogue, `get_mode`) | `server/tests/test_modes.py` (`tests/domain_texts.rs`) |
 | `domain::scene` | `server/src/socra_server/domain/scene.py` (`PRESENT_PURPOSE`, `PRESENT_SUMMARY`, `SCENE_GUIDE` only) | |
 | `domain::scene_guide` | `server/src/socra_server/domain/scene_guide.py` | `server/tests/test_scene_guide.py` (`tests/domain_texts.rs`) |
