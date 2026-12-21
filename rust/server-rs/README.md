@@ -130,7 +130,7 @@ differences; each is also marked `Rust:` in the source.
 
 - **Errors are values.** `BackendRegistry::new` returns `Err(DuplicateBackendId)` and `resolve`
   returns `Err(UnknownSelection)` where Python raised `ValueError`; each `Display` text equals
-  Python's `str(exc)`, including the `{x!r}` quoting.
+  Python's `str(exc)`, including the `{x!r}` quoting (`pyfmt::py_str_repr`).
 - **`resolve` returns an `Arc`** handle to the backend instead of the object itself; compare
   handles with `Arc::ptr_eq`.
 - **A failing `check`** (`Err`) becomes an `unreachable` status carrying the error's text, with a
@@ -138,9 +138,6 @@ differences; each is also marked `Rust:` in the source.
 - **Order and concurrency.** A `Vec` plus an id index replaces the insertion-ordered dict;
   `join_all` replaces `asyncio.gather`, so the checks run concurrently and the results keep the
   registration order.
-- **`repr` of unassigned characters.** The private `py_repr` escapes control, separator, format
-  (Unicode 16.0, as in Python 3.14) and private-use characters like Python, but keeps an
-  unassigned character (such as U+2065) as is where Python escapes it.
 
 ### Matching Python on purpose
 

@@ -434,7 +434,7 @@ fn duplicate_id_message_matches_python() {
 /// backslash, `\n`/`\t`/`\r`, control and non-printable characters, printable non-ASCII kept.
 #[test]
 fn repr_quoting_matches_python() {
-    let cases: [(&str, &str); 18] = [
+    let cases: [(&str, &str); 19] = [
         ("fake", "'fake'"),
         ("it's", "\"it's\""),
         ("say \"hi\"", "'say \"hi\"'"),
@@ -453,6 +453,7 @@ fn repr_quoting_matches_python() {
         ("\u{ad}", "'\\xad'"),
         ("\u{890}", "'\\u0890'"),
         ("\u{13430}", "'\\U00013430'"),
+        ("\u{2065}", "'\\u2065'"),
     ];
     for (id, repr) in cases {
         let error = BackendRegistry::new(vec![

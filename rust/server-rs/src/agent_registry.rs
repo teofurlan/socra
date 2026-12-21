@@ -9,6 +9,7 @@ use futures::future::join_all;
 
 use crate::domain::agent::{AgentSelection, BackendInfo, BackendState, BackendStatus};
 use crate::ports::AgentBackend;
+use crate::pyfmt::py_str_repr;
 
 /// The selection names a backend or model this server does not offer.
 ///
@@ -43,7 +44,7 @@ impl DuplicateBackendId {
 
 impl fmt::Display for DuplicateBackendId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Duplicate agent backend id: {}", py_repr(&self.id))
+        write!(f, "Duplicate agent backend id: {}", py_str_repr(&self.id))
     }
 }
 
@@ -103,7 +104,7 @@ impl BackendRegistry {
     ) -> Result<Arc<dyn AgentBackend>, UnknownSelection> {
         let Some(&position) = self.index.get(&selection.backend) else {
             return Err(UnknownSelection {
-                message: format!("Unknown agent backend: {}", py_repr(&selection.backend)),
+                message: format!("Unknown agent backend: {}", py_str_repr(&selection.backend)),
             });
         };
         let backend = &self.backends[position];
@@ -111,8 +112,8 @@ impl BackendRegistry {
             return Err(UnknownSelection {
                 message: format!(
                     "Unknown model {} for backend {}",
-                    py_repr(&selection.model),
-                    py_repr(&selection.backend)
+                    py_str_repr(&selection.model),
+                    py_str_repr(&selection.backend)
                 ),
             });
         }
@@ -136,69 +137,11 @@ impl BackendRegistry {
             Err(error) => {
                 tracing::warn!(
                     "Agent backend {} check failed: {}",
-                    py_repr(backend.id()),
+                    py_str_repr(backend.id()),
                     error
                 );
                 BackendStatus::with_message(BackendState::Unreachable, error.to_string())
             }
         }
     }
-}
-
-/// Python `repr()` of a `str`, so error texts match `{x!r}` exactly.
-///
-/// Rust: Python decides "printable" from the Unicode general category (`str.isprintable`); the
-/// standard library has no such table, so this treats as non-printable the control characters,
-/// the separators (Zs except the space, Zl, Zp), every format character (Cf) of Python 3.14's
-/// Unicode 16.0 and the private-use ranges. A character that is merely unassigned (Cn), such as
-/// U+2065, is kept as is where Python escapes it.
-fn py_repr(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push(quote);
-    for c in text.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if is_printable(c) => out.push(c),
-            c => {
-                let code = c as u32;
-                if code <= 0xff {
-                    out.push_str(&format!("\\x{code:02x}"));
-                } else if code <= 0xffff {
-                    out.push_str(&format!("\\u{code:04x}"));
-                } else {
-                    out.push_str(&format!("\\U{code:08x}"));
-                }
-            }
-        }
-    }
-    out.push(quote);
-    out
-}
-
-fn is_printable(c: char) -> bool {
-    if c == ' ' {
-        return true;
-    }
-    if c.is_control() || c.is_whitespace() {
-        return false;
-    }
-    let code = c as u32;
-    !matches!(code,
-        0x00ad | 0x0600..=0x0605 | 0x061c | 0x06dd | 0x070f | 0x0890..=0x0891 | 0x08e2 | 0x180e
-        | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064 | 0x2066..=0x206f
-        | 0xfeff | 0xfff9..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f | 0x1bca0..=0x1bca3
-        | 0x1d173..=0x1d17a | 0xe0001 | 0xe0020..=0xe007f
-        | 0xe000..=0xf8ff | 0xf0000..=0xffffd | 0x100000..=0x10fffd)
 }
