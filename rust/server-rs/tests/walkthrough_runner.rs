@@ -9,6 +9,7 @@
 //! when the runner first yields: the same order on the current-thread test runtime. `settle()` is
 //! Python's `settle()`: `yield_now` stands for `sleep(0)`, then a 5 ms sleep (paused clock).
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -98,6 +99,22 @@ struct Page {
     synth_error: Mutex<Option<String>>,
     /// Makes sending an `ended` status fail (the error path of `_end`).
     fail_ended: AtomicBool,
+    /// Fails `send` for an `ended` status with this reason.
+    fail_reason: Mutex<Option<String>>,
+    /// Fails `send` for messages of this type (the message is not recorded).
+    fail_type: Mutex<Option<String>>,
+    /// After recording an `ended` status with this reason, `send` sleeps 1 s: a cancel can land mid-await.
+    slow_reason: Mutex<Option<String>>,
+    /// Makes `wav_duration` fail.
+    fail_duration: AtomicBool,
+    /// Fails the next `set_state` with this state (after recording it), once.
+    fail_state: Mutex<Option<String>>,
+    /// Makes the synthesizer panic.
+    synth_panic: AtomicBool,
+    /// Replaces the synthesized bytes.
+    synth_bytes: Mutex<Option<Vec<u8>>>,
+    /// Replaces the clip duration `wav_duration` reports (0.01 s otherwise).
+    duration: Mutex<Option<f64>>,
 }
 
 #[async_trait]
@@ -106,18 +123,39 @@ impl WalkthroughIo for Page {
         if let Some(message) = self.synth_error.lock().unwrap().clone() {
             return Err(message.into());
         }
+        if self.synth_panic.load(Ordering::SeqCst) {
+            panic!("synth exploded");
+        }
         self.spoken.lock().unwrap().push(text.to_owned());
-        Ok(wav_bytes())
+        Ok(self
+            .synth_bytes
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(wav_bytes))
     }
 
     fn wav_duration(&self, _wav: &[u8]) -> Result<f64, BoxError> {
-        Ok(0.01)
+        if self.fail_duration.load(Ordering::SeqCst) {
+            return Err("duration failed".into());
+        }
+        Ok(self.duration.lock().unwrap().unwrap_or(0.01))
     }
 
     async fn send(&self, message: Value) -> Result<(), BoxError> {
         if self.fail_ended.load(Ordering::SeqCst) && message["status"] == "ended" {
             return Err("page send failed".into());
         }
+        let ended_reason = (message["status"] == "ended")
+            .then(|| message["reason"].as_str().unwrap_or_default().to_owned());
+        if ended_reason.is_some() && ended_reason == *self.fail_reason.lock().unwrap() {
+            return Err("page send failed".into());
+        }
+        let failing_type = self.fail_type.lock().unwrap().clone();
+        if failing_type.is_some_and(|kind| message["type"] == kind.as_str()) {
+            return Err("page send failed".into());
+        }
+        let slow = ended_reason.is_some() && ended_reason == *self.slow_reason.lock().unwrap();
         let done_seq = (message["type"] == "tts_audio" && !self.hold.load(Ordering::SeqCst))
             .then(|| message["step"]["seq"].as_u64().unwrap());
         self.messages.lock().unwrap().push(message);
@@ -125,11 +163,19 @@ impl WalkthroughIo for Page {
             let runner = self.runner.get().expect("the runner is set").clone();
             tokio::spawn(async move { runner.handle_playback_done(seq) });
         }
+        if slow {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         Ok(())
     }
 
     async fn set_state(&self, state: &str) -> Result<(), BoxError> {
         self.states.lock().unwrap().push(state.to_owned());
+        let mut failing = self.fail_state.lock().unwrap();
+        if failing.as_deref() == Some(state) {
+            *failing = None;
+            return Err(format!("state {state} failed").into());
+        }
         Ok(())
     }
 
@@ -149,6 +195,14 @@ impl Page {
             spoken: Mutex::new(Vec::new()),
             synth_error: Mutex::new(None),
             fail_ended: AtomicBool::new(false),
+            fail_reason: Mutex::new(None),
+            fail_type: Mutex::new(None),
+            slow_reason: Mutex::new(None),
+            fail_duration: AtomicBool::new(false),
+            fail_state: Mutex::new(None),
+            synth_panic: AtomicBool::new(false),
+            synth_bytes: Mutex::new(None),
+            duration: Mutex::new(None),
         })
     }
 
@@ -325,12 +379,12 @@ async fn each_step_is_spoken_separately_with_its_focus_on_the_audio() {
     assert_eq!(indexes, [1, 2, 3]);
     assert!(clips[0]["step"]["say"] == "Step 1." && clips[0]["step"]["total"] == 3);
     assert!(clips[0]["format"] == "wav" && !clips[0]["data"].as_str().unwrap().is_empty());
-    let mut seqs: Vec<u64> = clips
+    let seqs: Vec<u64> = clips
         .iter()
         .map(|c| c["step"]["seq"].as_u64().unwrap())
         .collect();
-    seqs.dedup();
-    assert_eq!(seqs.len(), 3);
+    let distinct: HashSet<u64> = seqs.into_iter().collect();
+    assert_eq!(distinct.len(), 3);
     assert_eq!(
         page.last_message(),
         json!({"type": "walkthrough_status", "status": "ended", "reason": "completed"})
@@ -871,6 +925,25 @@ async fn a_clip_that_never_reports_done_ends_after_the_grace_period() {
     assert_eq!(result["status"], "completed");
 }
 
+/// Python's `asyncio.wait` never times out with `timeout=nan` or `timeout=inf` (checked on
+/// CPython 3.14), so a clip with a non-finite duration waits for the page's playback done.
+#[tokio::test(start_paused = true)]
+async fn a_non_finite_duration_waits_for_the_page_like_python() {
+    for duration in [f64::NAN, f64::INFINITY] {
+        let page = Page::held();
+        *page.duration.lock().unwrap() = Some(duration);
+        let runner = make_runner(&page);
+        let task = spawn_run(&runner, make_walkthrough(1));
+        settle().await;
+        tokio::time::sleep(Duration::from_secs(100_000)).await;
+        assert!(!task.is_finished(), "a {duration} duration timed out");
+
+        let seq = page.clips()[0]["step"]["seq"].as_u64().unwrap();
+        runner.handle_playback_done(seq);
+        assert_eq!(finished(task).await["status"], "completed", "{duration}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_timed_out_clip_ends_the_walkthrough_when_the_page_is_gone() {
     let page = Page::held();
@@ -885,4 +958,459 @@ async fn a_timed_out_clip_ends_the_walkthrough_when_the_page_is_gone() {
         result,
         json!({"status": "page_disconnected", "step": 1, "total": 2})
     );
+}
+
+// --- cancellation edges (Python: a task cancelled before it starts runs no body) ---------------
+
+fn spawn_run_with(
+    runner: &Arc<WalkthroughRunner>,
+    scene: Arc<dyn Scene>,
+    token: &CancellationToken,
+) -> Task {
+    let (runner, token) = (runner.clone(), token.clone());
+    tokio::spawn(async move { runner.run(scene, &token).await })
+}
+
+fn spawn_replay_with(
+    runner: &Arc<WalkthroughRunner>,
+    scene: Arc<dyn Scene>,
+    index: usize,
+    token: &CancellationToken,
+) -> Task {
+    let (runner, token) = (runner.clone(), token.clone());
+    tokio::spawn(async move { runner.replay(scene, index, None, None, &token).await })
+}
+
+fn ended_reasons(page: &Page) -> Vec<String> {
+    page.messages()
+        .iter()
+        .filter(|m| m["status"] == "ended")
+        .map(|m| m["reason"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_token_cancelled_before_the_run_starts_runs_nothing() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+    let token = CancellationToken::new();
+    token.cancel();
+
+    let run = runner.run(make_walkthrough(2), &token).await;
+    let replay = runner
+        .replay(make_walkthrough(2), 0, None, None, &token)
+        .await;
+
+    assert!(matches!(run, Err(RunError::Cancelled)));
+    assert!(matches!(replay, Err(RunError::Cancelled)));
+    assert!(page.messages().is_empty() && page.states.lock().unwrap().is_empty());
+    assert!(!runner.active() && !runner.paused());
+    assert_eq!(
+        run_now(&runner, make_walkthrough(1)).await["status"],
+        "completed"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_while_the_error_is_being_closed_is_a_cancellation() {
+    for replay in [false, true] {
+        let page = Page::new();
+        let runner = make_runner(&page);
+        *page.synth_error.lock().unwrap() = Some("boom".into());
+        *page.slow_reason.lock().unwrap() = Some("error".into());
+        let token = CancellationToken::new();
+        let task = if replay {
+            spawn_replay_with(&runner, make_walkthrough(2), 0, &token)
+        } else {
+            spawn_run_with(&runner, make_walkthrough(2), &token)
+        };
+        settle().await;
+        assert_eq!(ended_reasons(&page), ["error"]);
+
+        token.cancel();
+
+        assert!(matches!(task.await.unwrap(), Err(RunError::Cancelled)));
+        // Python: the cancellation escapes the `except Exception` block; no `stopped` follows.
+        assert_eq!(ended_reasons(&page), ["error"]);
+        assert!(!runner.active() && !runner.paused());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_while_the_completed_end_is_sent_ends_completed_then_stopped() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+    *page.slow_reason.lock().unwrap() = Some("completed".into());
+    let token = CancellationToken::new();
+    let task = spawn_run_with(&runner, make_walkthrough(1), &token);
+    settle().await;
+    assert_eq!(ended_reasons(&page), ["completed"]);
+
+    token.cancel();
+
+    assert!(matches!(task.await.unwrap(), Err(RunError::Cancelled)));
+    assert_eq!(ended_reasons(&page), ["completed", "stopped"]);
+    assert_eq!(page.last_state(), "idle");
+    assert!(!runner.active());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_stop_message_on_the_cancel_path_is_end_failed_and_resets_the_runner() {
+    let page = Page::held();
+    let runner = make_runner(&page);
+    *page.fail_reason.lock().unwrap() = Some("stopped".into());
+    let token = CancellationToken::new();
+    let task = spawn_run_with(&runner, make_walkthrough(2), &token);
+    settle().await;
+    runner.command(Command::Pause);
+    settle().await;
+    assert!(runner.paused());
+
+    token.cancel();
+
+    match task.await.unwrap() {
+        Err(RunError::EndFailed(err)) => assert_eq!(err.to_string(), "page send failed"),
+        other => panic!("expected EndFailed, got {other:?}"),
+    }
+    assert!(!runner.active() && !runner.paused());
+    assert_eq!(runner.snapshot(), Vec::<Value>::new());
+}
+
+// --- failures end in an `error` result like Python's `except Exception` -----------------------
+
+fn error_result(step: usize, total: usize, message: &str) -> Value {
+    json!({"status": "error", "step": step, "total": total, "message": message})
+}
+
+fn assert_closed_with_error(page: &Page, runner: &WalkthroughRunner) {
+    assert_eq!(
+        page.last_message(),
+        json!({"type": "walkthrough_status", "status": "ended", "reason": "error"})
+    );
+    assert_eq!(page.last_state(), "idle");
+    assert!(!runner.active() && !runner.paused());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_audio_send_is_an_error_result() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+    *page.fail_type.lock().unwrap() = Some("tts_audio".into());
+
+    let result = run_now(&runner, make_walkthrough(2)).await;
+
+    assert_eq!(result, error_result(1, 2, "page send failed"));
+    assert!(page.clips().is_empty());
+    assert_eq!(page.statuses(), ["playing", "ended"]);
+    assert_closed_with_error(&page, &runner);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_wav_duration_is_an_error_result_after_the_clip_was_sent() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+    page.fail_duration.store(true, Ordering::SeqCst);
+
+    let result = run_now(&runner, make_walkthrough(2)).await;
+
+    assert_eq!(result, error_result(1, 2, "duration failed"));
+    assert_eq!(page.clips().len(), 1);
+    assert_closed_with_error(&page, &runner);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_speaking_state_is_an_error_result_before_any_clip() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+    *page.fail_state.lock().unwrap() = Some("speaking".into());
+
+    let result = run_now(&runner, make_walkthrough(2)).await;
+
+    assert_eq!(result, error_result(1, 2, "state speaking failed"));
+    assert!(page.clips().is_empty() && page.spoken().is_empty());
+    assert_eq!(*page.states.lock().unwrap(), ["speaking", "idle"]);
+    assert_closed_with_error(&page, &runner);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_idle_state_after_ended_is_an_error_result_with_a_second_ended() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+    *page.fail_state.lock().unwrap() = Some("idle".into());
+
+    let result = run_now(&runner, make_walkthrough(2)).await;
+
+    assert_eq!(result, error_result(2, 2, "state idle failed"));
+    assert_eq!(ended_reasons(&page), ["completed", "error"]);
+    assert_eq!(
+        *page.states.lock().unwrap(),
+        ["speaking", "speaking", "idle", "idle"]
+    );
+    assert_closed_with_error(&page, &runner);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicking_synthesizer_is_an_error_result() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+    page.synth_panic.store(true, Ordering::SeqCst);
+
+    let result = run_now(&runner, make_walkthrough(2)).await;
+
+    assert!(result["status"] == "error" && result["step"] == 1 && result["total"] == 2);
+    assert!(result["message"].as_str().unwrap().contains("panicked"));
+    assert_closed_with_error(&page, &runner);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_listening_state_when_a_pause_starts_is_an_error_result() {
+    let page = Page::held();
+    let runner = make_runner(&page);
+    *page.fail_state.lock().unwrap() = Some("listening".into());
+    let task = spawn_run(&runner, make_walkthrough(2));
+    settle().await;
+
+    runner.command(Command::Pause);
+    let result = finished(task).await;
+
+    assert_eq!(result, error_result(1, 2, "state listening failed"));
+    assert_eq!(page.statuses(), ["playing", "paused", "ended"]);
+    assert_eq!(
+        *page.states.lock().unwrap(),
+        ["speaking", "listening", "idle"]
+    );
+    assert_closed_with_error(&page, &runner);
+    assert_eq!(runner.snapshot(), Vec::<Value>::new());
+}
+
+// --- clips: encoding and overrides --------------------------------------------------------------
+
+#[tokio::test(start_paused = true)]
+async fn the_audio_travels_as_standard_padded_base64() {
+    use base64::Engine as _;
+    // Encodes to "++++/////w==": `+`, `/` and padding, which URL_SAFE or NO_PAD would change.
+    let bytes = vec![0xfb, 0xef, 0xbe, 0xff, 0xff, 0xff, 0xff];
+    let page = Page::new();
+    *page.synth_bytes.lock().unwrap() = Some(bytes.clone());
+    let runner = make_runner(&page);
+
+    run_now(&runner, make_walkthrough(1)).await;
+
+    let data = page.clips()[0]["data"].as_str().unwrap().to_owned();
+    assert_eq!(data, "++++/////w==");
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(&data)
+        .unwrap();
+    assert_eq!(decoded, bytes);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_empty_say_speaks_the_narration_and_empty_targets_point_at_nothing() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+
+    let result = finished(spawn_replay(
+        &runner,
+        make_walkthrough(2),
+        0,
+        Some(""),
+        Some(vec![]),
+    ))
+    .await;
+
+    assert_eq!(result["status"], "completed");
+    assert_eq!(page.spoken(), ["Step 1."]);
+    let step = &page.clips()[0]["step"];
+    assert_eq!(step["say"], "Step 1.");
+    assert!(step.get("pointing").is_none());
+}
+
+// --- commands and endings the Python suite does not pin -----------------------------------------
+
+#[tokio::test(start_paused = true)]
+async fn resume_and_repeat_while_playing_replay_the_step_without_pausing() {
+    for command in [Command::Resume, Command::Repeat] {
+        let page = Page::held();
+        let runner = make_runner(&page);
+        let task = spawn_run(&runner, make_walkthrough(2));
+        settle().await;
+
+        runner.command(command);
+        settle().await;
+
+        assert_eq!(page.steps_heard(), [1, 1]);
+        assert!(!runner.paused());
+        assert_eq!(page.statuses(), ["playing"]);
+        runner.command(Command::Stop);
+        assert_eq!(
+            finished(task).await,
+            json!({"status": "stopped", "step": 1, "total": 2})
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn next_on_the_last_step_completes_the_scene() {
+    let page = Page::held();
+    let runner = make_runner(&page);
+    let task = spawn_run(&runner, make_walkthrough(1));
+    settle().await;
+
+    runner.command(Command::Next);
+    let result = finished(task).await;
+
+    assert_eq!(
+        without_note(result),
+        json!({"status": "completed", "steps": 1, "note": null})
+    );
+    assert_eq!(ended_reasons(&page), ["completed"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clip_that_finishes_while_the_page_is_gone_ends_page_disconnected() {
+    let page = Page::new();
+    page.set_connected(false);
+    let runner = make_runner(&page);
+
+    let result = run_now(&runner, make_walkthrough(2)).await;
+
+    assert_eq!(
+        result,
+        json!({"status": "page_disconnected", "step": 1, "total": 2})
+    );
+    assert_eq!(ended_reasons(&page), ["disconnected"]);
+}
+
+struct EmptyScene;
+
+impl Scene for EmptyScene {
+    fn title(&self) -> &str {
+        ""
+    }
+    fn objects_for_page(&self) -> Value {
+        json!([])
+    }
+    fn step_count(&self) -> usize {
+        0
+    }
+    fn step_id(&self, _index: usize) -> &str {
+        unreachable!("no steps")
+    }
+    fn step_say(&self, _index: usize) -> &str {
+        unreachable!("no steps")
+    }
+    fn state_at(&self, _index: usize) -> Value {
+        unreachable!("no steps")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_empty_scene_is_an_error_result_like_pythons_index_error() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+
+    let result = run_now(&runner, Arc::new(EmptyScene)).await;
+
+    assert_eq!(result, error_result(1, 0, "tuple index out of range"));
+    let types: Vec<String> = page
+        .messages()
+        .iter()
+        .map(|m| m["type"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        types,
+        ["walkthrough", "walkthrough_status", "walkthrough_status"]
+    );
+    assert_eq!(*page.states.lock().unwrap(), ["idle"]);
+    assert_closed_with_error(&page, &runner);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replay_is_refused_while_a_run_is_active() {
+    let page = Page::held();
+    let runner = make_runner(&page);
+    let task = spawn_run(&runner, make_walkthrough(2));
+    settle().await;
+
+    let replay = runner
+        .replay(
+            make_walkthrough(2),
+            0,
+            None,
+            None,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(replay, json!({"status": "busy"}));
+    assert_eq!(page.steps_heard(), [1]);
+    runner.command(Command::Stop);
+    finished(task).await;
+}
+
+async fn held_replay(page: &Arc<Page>, runner: &Arc<WalkthroughRunner>) -> Task {
+    let task = spawn_replay(runner, make_walkthrough(3), 1, None, None);
+    settle().await;
+    assert_eq!(page.steps_heard(), [2]);
+    task
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replay_paused_then_resumed_or_repeated_plays_the_step_again() {
+    for command in [Command::Resume, Command::Repeat] {
+        let page = Page::held();
+        let runner = make_runner(&page);
+        let task = held_replay(&page, &runner).await;
+        runner.command(Command::Pause);
+        settle().await;
+        assert!(runner.paused());
+
+        page.set_hold(false);
+        runner.command(command);
+        let result = finished(task).await;
+
+        assert_eq!(
+            result,
+            json!({"status": "completed", "step": 2, "total": 3})
+        );
+        assert_eq!(page.steps_heard(), [2, 2]);
+        assert_eq!(page.statuses(), ["paused", "playing", "ended"]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replay_paused_then_stopped_ends_stopped_on_its_step() {
+    let page = Page::held();
+    let runner = make_runner(&page);
+    let task = held_replay(&page, &runner).await;
+    runner.command(Command::Pause);
+    settle().await;
+
+    runner.command(Command::Stop);
+
+    assert_eq!(
+        finished(task).await,
+        json!({"status": "stopped", "step": 2, "total": 3})
+    );
+    assert_eq!(page.statuses(), ["paused", "ended"]);
+    assert_eq!(page.steps_heard(), [2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn back_or_next_during_a_replay_ends_it_stopped_on_its_step() {
+    for command in [Command::Back, Command::Next] {
+        let page = Page::held();
+        let runner = make_runner(&page);
+        let task = held_replay(&page, &runner).await;
+
+        runner.command(command);
+
+        assert_eq!(
+            finished(task).await,
+            json!({"status": "stopped", "step": 2, "total": 3})
+        );
+        assert_eq!(ended_reasons(&page), ["stopped"]);
+        assert_eq!(page.steps_heard(), [2]);
+    }
 }

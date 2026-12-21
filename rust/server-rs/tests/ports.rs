@@ -34,7 +34,7 @@ impl SpeechRecognizer for FakeRecognizer {
 }
 
 struct FakeConversation {
-    interrupted: Mutex<bool>,
+    interrupted: Arc<Mutex<bool>>,
 }
 #[async_trait::async_trait]
 impl AgentConversation for FakeConversation {
@@ -106,7 +106,11 @@ impl SocraToolbox for FakeToolbox {
     }
 }
 
-struct FakeBackend;
+#[derive(Default)]
+struct FakeBackend {
+    /// Shared with each conversation it opens, so a test can see that `interrupt` was reached.
+    interrupted: Arc<Mutex<bool>>,
+}
 #[async_trait::async_trait]
 impl AgentBackend for FakeBackend {
     fn id(&self) -> &str {
@@ -139,7 +143,7 @@ impl AgentBackend for FakeBackend {
             return Err(format!("denied in {}", cwd.display()).into());
         }
         Ok(Box::new(FakeConversation {
-            interrupted: Mutex::new(false),
+            interrupted: self.interrupted.clone(),
         }))
     }
 }
@@ -175,7 +179,10 @@ fn speech_ports_work_through_trait_objects() {
 
 #[tokio::test]
 async fn a_backend_opens_a_conversation_through_trait_objects() {
-    let backend: Box<dyn AgentBackend> = Box::new(FakeBackend);
+    let interrupted = Arc::new(Mutex::new(false));
+    let backend: Box<dyn AgentBackend> = Box::new(FakeBackend {
+        interrupted: interrupted.clone(),
+    });
     assert_eq!(
         (backend.id(), backend.label(), backend.supports_modes()),
         ("fake", "Fake", true)
@@ -198,7 +205,9 @@ async fn a_backend_opens_a_conversation_through_trait_objects() {
             ReplyDone::new("hello").into()
         ]
     );
+    assert!(!*interrupted.lock().unwrap());
     conversation.interrupt().await.unwrap();
+    assert!(*interrupted.lock().unwrap());
     assert_eq!(
         conversation.commands().await.unwrap(),
         vec![CommandOption::new("help")]
@@ -228,7 +237,7 @@ async fn a_closure_is_a_permission_decider() {
             .await
     );
 
-    let backend = FakeBackend;
+    let backend = FakeBackend::default();
     let refused = backend
         .open("m1", Path::new("/w"), deny.into(), None, None)
         .await;
@@ -299,7 +308,12 @@ fn dataclass_defaults_match_python() {
     let mode = Mode::new(ModeId::Mentor, "Mentor", "text", ["present"], "go");
     assert_eq!(mode.after_pending, "");
     assert_eq!(mode.tools.len(), 1);
-    assert_eq!(ModeId::Exam.as_str(), "exam");
+    assert_eq!(
+        [ModeId::Agent, ModeId::Mentor, ModeId::Exam].map(ModeId::as_str),
+        ["agent", "mentor", "exam"]
+    );
+    // `AgentSelection`, `ModelOption`, `TextChunk` and `ReplyDone` have no defaults in
+    // `domain/agent.py`: every field is required, so there is nothing to pin.
 }
 
 #[test]

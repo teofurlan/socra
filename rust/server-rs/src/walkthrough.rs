@@ -5,8 +5,8 @@
 //! (synthesizer, page sender, turn state) so any entrypoint can drive it.
 //!
 //! Results and page messages stay JSON with Python's keys, values and key order, because the
-//! results go to the agent as tool results. Differences from Python are listed in the crate
-//! report of this unit and marked `Rust:` below.
+//! results go to the agent as tool results. Differences from Python are listed in the
+//! "Differences from Python" section of `rust/server-rs/README.md` and marked `Rust:` below.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -66,7 +66,9 @@ pub trait WalkthroughIo: Send + Sync {
 /// Why `run` or `replay` returned no result.
 #[derive(Debug)]
 pub enum RunError {
-    /// The token was cancelled. The runner sent the `ended`/`stopped` messages first.
+    /// The token was cancelled. Unless it was cancelled before the call (then nothing ran) or while
+    /// the `error` close was being sent (as in Python, no `stopped` follows), the runner sent
+    /// `ended`/`stopped` first.
     Cancelled,
     /// Closing the walkthrough (`ended` message or `idle` state) failed on the error or cancel
     /// path. Python lets that exception escape `run`; this carries it.
@@ -220,8 +222,10 @@ impl WalkthroughRunner {
 
     /// The page finished (or stopped) a clip; only the current clip counts.
     pub fn handle_playback_done(&self, seq: u64) {
-        let current = lock(&self.state).seq;
-        if seq == current {
+        // Publish while holding the lock: two calls cannot interleave their read of `seq` and
+        // their publish, so an older value never overwrites a newer one.
+        let state = lock(&self.state);
+        if seq == state.seq {
             self.done.send_replace(seq);
         }
     }
@@ -299,12 +303,23 @@ impl WalkthroughRunner {
     /// Play every step; return how it ended.
     ///
     /// Cancelling `cancel` ends the walkthrough like the caller cancelling the task in Python: the
-    /// page gets `ended`/`stopped`, then this returns [`RunError::Cancelled`].
+    /// page gets `ended`/`stopped`, then this returns [`RunError::Cancelled`]. A token that is
+    /// already cancelled runs nothing (a Python task cancelled before it starts runs no body):
+    /// no message, no state change, [`RunError::Cancelled`].
+    ///
+    /// Callers must cancel through the token, not by aborting the task: a dropped future sends no
+    /// `ended` message and sets no `idle` state (the runner is still reset). Aborting is the
+    /// second-level escape that a second `cancel()` is in Python. When closing the page fails on
+    /// the cancel path, [`RunError::EndFailed`] comes back instead of [`RunError::Cancelled`], as
+    /// the failure escapes in Python.
     pub async fn run(
         &self,
         scene: Arc<dyn Scene>,
         cancel: &CancellationToken,
     ) -> Result<Value, RunError> {
+        if cancel.is_cancelled() {
+            return Err(RunError::Cancelled);
+        }
         let total = scene.step_count();
         let Some(mut channels) = self.begin(&scene, StepCursor::new(total), None, None) else {
             return Ok(json!({"status": "busy"}));
@@ -319,7 +334,7 @@ impl WalkthroughRunner {
             Err(RunError::Cancelled) => self.close_cancelled().await,
             Err(err) => {
                 let at = self.cursor_index() + 1;
-                self.close_failed(err, at, total, "Walkthrough failed")
+                self.close_failed(err, at, total, "Walkthrough failed", cancel)
                     .await
             }
             ok => ok,
@@ -373,6 +388,11 @@ impl WalkthroughRunner {
     /// `say` is spoken instead of the step's own narration (and is what the page shows as said);
     /// `targets` (already validated) travel on the step's own `tts_audio` as `pointing`, so the
     /// page highlights them while the new explanation is spoken.
+    ///
+    /// Cancellation, a token cancelled before the call, aborting and [`RunError::EndFailed`] behave
+    /// as in [`WalkthroughRunner::run`]: cancel through the token, not by aborting the task.
+    /// Rust: `index` is unsigned; the caller must validate it (Python also accepts a negative
+    /// index, which wraps).
     pub async fn replay(
         &self,
         scene: Arc<dyn Scene>,
@@ -381,6 +401,9 @@ impl WalkthroughRunner {
         targets: Option<Vec<Value>>,
         cancel: &CancellationToken,
     ) -> Result<Value, RunError> {
+        if cancel.is_cancelled() {
+            return Err(RunError::Cancelled);
+        }
         let total = scene.step_count();
         let pointing = targets.filter(|targets| !targets.is_empty());
         let Some(mut channels) =
@@ -397,7 +420,7 @@ impl WalkthroughRunner {
         match body {
             Err(RunError::Cancelled) => self.close_cancelled().await,
             Err(err) => {
-                self.close_failed(err, index + 1, total, "Replay failed")
+                self.close_failed(err, index + 1, total, "Replay failed", cancel)
                     .await
             }
             ok => ok,
@@ -443,15 +466,24 @@ impl WalkthroughRunner {
     }
 
     /// A step failed: log it, close the panel and return the `error` result.
+    ///
+    /// A cancellation while closing escapes as [`RunError::Cancelled`] with no `stopped` message:
+    /// in Python the `CancelledError` is raised inside the `except Exception` block, which the
+    /// sibling `except CancelledError` does not see.
     async fn close_failed(
         &self,
         err: RunError,
         at: usize,
         total: usize,
         what: &str,
+        cancel: &CancellationToken,
     ) -> Result<Value, RunError> {
         error!(error = %err, "{what} at step {at}");
-        self.end("error").await.map_err(RunError::EndFailed)?;
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(RunError::Cancelled),
+            ended = self.end("error") => ended.map_err(RunError::EndFailed)?,
+        }
         Ok(json!({"status": "error", "step": at, "total": total, "message": err.to_string()}))
     }
 
@@ -515,7 +547,12 @@ impl WalkthroughRunner {
             .await?;
 
         let timeout_s = self.io.wav_duration(&wav)? + PLAYBACK_GRACE_S;
-        let timeout = Duration::try_from_secs_f64(timeout_s.max(0.0)).unwrap_or(Duration::MAX);
+        // Python's `asyncio.wait` never times out on NaN or +inf and at once on a negative timeout.
+        let timeout = if timeout_s.is_nan() {
+            Duration::MAX
+        } else {
+            Duration::try_from_secs_f64(timeout_s.max(0.0)).unwrap_or(Duration::MAX)
+        };
         let waited = tokio::time::timeout(timeout, async {
             // The command branch is first: a command beats a clip that also finished.
             tokio::select! {
