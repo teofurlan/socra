@@ -1,0 +1,167 @@
+{
+  "unit": "server/src/socra_server/domain/",
+  "files": 21,
+  "fingerprint": "c7178c7bdb71a612",
+  "file_sha256": {
+    "server/src/socra_server/domain/__init__.py": "a3511b241ba3de24c6f64ce64f007ee3672503a63d7819f7f2ab8cde15554cd9",
+    "server/src/socra_server/domain/agent.py": "ae93d5b043dfee45711473ed66ab69a3dd0fa91c8a59392df42aa829a8a339ff",
+    "server/src/socra_server/domain/commands.py": "4ed2f76276f24dbe41b201f5bd0dbf9df4ce20499e351ac14d199b78fb4997b3",
+    "server/src/socra_server/domain/decks.py": "b3321a74fbf98d5d51471243aca85018c0f1a741a98776489859d4392b843f14",
+    "server/src/socra_server/domain/glossary.py": "6d5a6bc526dfc2f65775d2f9c8a1cf1bcb833d16bf466a2ef75e598d1379b529",
+    "server/src/socra_server/domain/handoff.py": "85b7831f6a05902b60d7a2a251db08839f117bfe6054c96837a15df7db37df2d",
+    "server/src/socra_server/domain/modes.py": "e71fb8fd2ba46f73c862450672db682c1fedf606a22bb035adacc2d42bb5c440",
+    "server/src/socra_server/domain/options.py": "249972044c9b6759f3d40ce440516cce52c3b9b398fa0acb3485f5a652540804",
+    "server/src/socra_server/domain/pointing.py": "dccc8b05bf45a9567bac96c5869626aecda9e830b15250e91709e80e9cacc053",
+    "server/src/socra_server/domain/prediction.py": "7bab26d24967d2d81115702d2f1f98c7dac13d8e8296cdf94094b352503ba8b7",
+    "server/src/socra_server/domain/scene.py": "6a68a0b4236e1c6ed473c158c9989d2b3b1d0fb2d7fbf8af4c8206028080a87d",
+    "server/src/socra_server/domain/scene_guide.py": "0ff234e46ca5be9d474675e27183e9b7be911f3dc2450444a5cba313d19fbf99",
+    "server/src/socra_server/domain/sentences.py": "581b25839cf1e3ea9d52ed085b609dbc4e2b6057ac25d84df7750488bbcbd5d2",
+    "server/src/socra_server/domain/session.py": "0f9d70229907476359c1e584bb0727c12cd292b568cfcf607b8068fee7908ac8",
+    "server/src/socra_server/domain/spaced_repetition.py": "7ba55ef096a814f77f866a409225e25587e18c674dce426241672fc946ac4b0c",
+    "server/src/socra_server/domain/speakable.py": "3569feed9a3b5b4b4d9537ce3964023374aa802810012fe66afaea8f69978ae6",
+    "server/src/socra_server/domain/speech.py": "aa1c5b83b9ee3144b9f1c31db413a6cb83b7d5f26deb1f19fcc5f1ed55e4d051",
+    "server/src/socra_server/domain/structures.py": "c70a0f17f92e742c53c3a1394d13e6ed1dc30bb5afd375547639ca70f17e5bc1",
+    "server/src/socra_server/domain/vocabulary.py": "abd695bd5bd183fe0a8de181dc1fa2e58dcd42bdbadd644c6538426860aa9da6",
+    "server/src/socra_server/domain/voices.py": "7b8dbea00c02cff161b5060826d825d7bfc92f9708771c586e9cddda236c6920",
+    "server/src/socra_server/domain/walkthrough.py": "2992156c2089fb698405a6986bb2730424a020e6dc005814eb63a9def505f44f"
+  },
+  "closure": 2,
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": true,
+    "no_messages": false
+  },
+  "time_zone": {
+    "TZ": null
+  },
+  "locale": {
+    "LC_ALL": null,
+    "LC_CTYPE": null,
+    "LC_MESSAGES": null,
+    "LANG": null
+  },
+  "cases": 4804,
+  "cases_hash": "afd03e4a85a11794",
+  "coverage": {
+    "lines": 1125,
+    "reached": 953,
+    "files": [
+      {
+        "file": "server/src/socra_server/domain/commands.py",
+        "lines": 27,
+        "reached": 27,
+        "missed": ""
+      },
+      {
+        "file": "server/src/socra_server/domain/glossary.py",
+        "lines": 65,
+        "reached": 65,
+        "missed": ""
+      },
+      {
+        "file": "server/src/socra_server/domain/handoff.py",
+        "lines": 108,
+        "reached": 38,
+        "missed": "32-33, 58-70, 75-86, 88-91, 95-96, 98, 105-108, 111-113, 116, 119, 123, 138-141, 143-145, 147-150, 153, 156-158, 160-161, 164, 166-173"
+      },
+      {
+        "file": "server/src/socra_server/domain/options.py",
+        "lines": 79,
+        "reached": 79,
+        "missed": ""
+      },
+      {
+        "file": "server/src/socra_server/domain/prediction.py",
+        "lines": 83,
+        "reached": 40,
+        "missed": "44-45, 50, 52, 54, 63-69, 74-104"
+      },
+      {
+        "file": "server/src/socra_server/domain/scene_guide.py",
+        "lines": 79,
+        "reached": 79,
+        "missed": ""
+      },
+      {
+        "file": "server/src/socra_server/domain/sentences.py",
+        "lines": 109,
+        "reached": 107,
+        "missed": "111, 150"
+      },
+      {
+        "file": "server/src/socra_server/domain/speakable.py",
+        "lines": 121,
+        "reached": 118,
+        "missed": "126, 142, 179"
+      },
+      {
+        "file": "server/src/socra_server/domain/structures.py",
+        "lines": 293,
+        "reached": 292,
+        "missed": "119"
+      },
+      {
+        "file": "server/src/socra_server/domain/vocabulary.py",
+        "lines": 62,
+        "reached": 62,
+        "missed": ""
+      },
+      {
+        "file": "server/src/socra_server/domain/walkthrough.py",
+        "lines": 99,
+        "reached": 46,
+        "missed": "34, 38, 42-53, 58-61, 63-66, 68-85, 87-89, 141, 144-152"
+      }
+    ]
+  },
+  "generated": 4804,
+  "dropped": 0,
+  "inapplicable": 0,
+  "explored": [
+    {
+      "class": "SentenceSplitter",
+      "states": 100,
+      "transitions": 400,
+      "scenarios": 301,
+      "deepest": 4,
+      "calls": 4,
+      "checked": 199,
+      "stopped_by": [
+        "states"
+      ],
+      "bounds": {
+        "states": 100,
+        "depth": 8
+      }
+    }
+  ],
+  "sources": true,
+  "runtime": {
+    "program": "python.exe",
+    "version": "Python 3.14.6"
+  },
+  "invocation": {
+    "args": [
+      "record",
+      "rust/domain-rs",
+      "--messages",
+      "--inputs",
+      "rust/domain-rs/review-inputs.jsonl",
+      "--from-tests",
+      "--",
+      "C:/Users/teofu/orca/workspaces/socra/Rustify/server/.venv/Scripts/python.exe",
+      "-m",
+      "pytest",
+      "C:/Users/teofu/orca/workspaces/socra/Rustify/server/tests",
+      "-c",
+      "C:/Users/teofu/orca/workspaces/socra/Rustify/server/pyproject.toml",
+      "-q",
+      "-p",
+      "no:cacheprovider",
+      "--basetemp",
+      "C:/Users/teofu/orca/workspaces/socra/Rustify/rust/domain-rs/.rust-anything/pytest-tmp"
+    ],
+    "cwd": "../.."
+  }
+}
