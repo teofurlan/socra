@@ -12,6 +12,8 @@ Infinity) are not cases; the handler matrix lists them as unrepresentable instea
 """
 import json
 import pathlib
+import random
+import struct
 
 SMALL = [
     None, True, False, 0, 1, -1, 7, 42, -42, 10**9,
@@ -37,6 +39,25 @@ SMALL = [
     {}, {"a": 1}, {"a": 1, "b": [1, 2], "c": {"d": None}}, {"it's": "x", 'q"': 'y'}, {"": ""}, {"k": 0.1},
     {"é": "日本"}, {"a": {"b": {"c": [True]}}},
 ]
+
+
+# Floats whose JSON text needs 16 or 17 significant digits: a parser without exact rounding reads
+# some of them one ulp off (`float_roundtrip` in serde_json).
+LONG_FLOATS = [
+    123456789.12345679, -250778.36365138914, 1e-307, 5.5642831874836883e17, 0.1 + 0.2, 1 / 3,
+    2 / 3, -1 / 3, 2.718281828459045, 3.141592653589793, 1.7976931348623157e308, 4.9406564584124654e-324,
+    8.41e21, 1.2345678901234567e-5, 9.999999999999999e22, 123456789012345.67, 0.30000000000000004,
+]
+_long = random.Random(20260721)
+for _ in range(120):
+    _bits = _long.getrandbits(64)
+    _x = struct.unpack("<d", struct.pack("<Q", _bits))[0]
+    if _x == _x and abs(_x) != float("inf"):
+        LONG_FLOATS.append(_x)
+for _ in range(120):
+    LONG_FLOATS.append(float(f"{_long.uniform(-1e9, 1e9):.17g}"))
+
+SMALL = SMALL + LONG_FLOATS
 
 
 def holdable(value) -> bool:

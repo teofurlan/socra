@@ -111,7 +111,8 @@ differences; each is also marked `Rust:` in the source.
   with the exception class and message. Unicode tables come from the new dependency
   `unicode-general-category` (the one `domain-rs` uses); the tests check `strip`, `isprintable` and
   the decimal digit values over every code point against Python 3.14 (Unicode 16.0.0), so a Unicode
-  update of either side fails a test. `py_str_repr`, `py_is_printable` and `py_strip` are adapted
+  update of either side fails a test. `serde_json` is built with `float_roundtrip`: without it some
+  float texts (`123456789.12345679`) parse one ulp off what `json.loads` gives. `py_str_repr`, `py_is_printable` and `py_strip` are adapted
   from `domain-rs` (gate-verified there; it is not a dependency, ADR-009).
 
 ### `ports` and `domain`
