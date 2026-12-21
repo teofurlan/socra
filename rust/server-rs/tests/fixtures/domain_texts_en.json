@@ -1,0 +1,300 @@
+{
+ "language": "en",
+ "language_name": "English",
+ "resolve_language": [
+  {
+   "input": null,
+   "code": "en"
+  },
+  {
+   "input": "",
+   "code": "en"
+  },
+  {
+   "input": " ",
+   "code": "en"
+  },
+  {
+   "input": "\t\n",
+   "code": "en"
+  },
+  {
+   "input": "en",
+   "code": "en"
+  },
+  {
+   "input": "EN",
+   "code": "en"
+  },
+  {
+   "input": "En",
+   "code": "en"
+  },
+  {
+   "input": " en ",
+   "code": "en"
+  },
+  {
+   "input": "es",
+   "code": "es"
+  },
+  {
+   "input": "ES",
+   "code": "es"
+  },
+  {
+   "input": "Es",
+   "code": "es"
+  },
+  {
+   "input": " es ",
+   "code": "es"
+  },
+  {
+   "input": "\u001ces\u001f",
+   "code": "es"
+  },
+  {
+   "input": "fr",
+   "code": "en"
+  },
+  {
+   "input": "xx",
+   "code": "en"
+  },
+  {
+   "input": "e s",
+   "code": "en"
+  },
+  {
+   "input": "eng",
+   "code": "en"
+  },
+  {
+   "input": "spanish",
+   "code": "en"
+  },
+  {
+   "input": "és",
+   "code": "en"
+  },
+  {
+   "input": "es\u0000",
+   "code": "en"
+  }
+ ],
+ "voice_rules": "Socra is a voice layer: your replies are spoken aloud, so keep them short and plain. Always reply in English: Socra listens and speaks only English, so a message that reads like another language was misheard; ask the user to repeat it instead of switching language. ",
+ "plain_agent_instructions": "Socra is a voice layer: your replies are spoken aloud, so keep them short and plain. Always reply in English: Socra listens and speaks only English, so a message that reads like another language was misheard; ask the user to repeat it instead of switching language. When you change code, say in one or two plain sentences what you changed and why; never read code, diffs or command output aloud, and skip tables and long lists.",
+ "tool_ids": {
+  "SWITCH_MODE": "switch_mode",
+  "SEARCH_TRANSCRIPT": "search_transcript",
+  "RECORD_EXAM_RESULT": "record_exam_result",
+  "PRESENT": "present",
+  "CLEAR_SCENE": "clear_scene",
+  "POINT_AT": "point_at",
+  "SHOW_RESULT": "show_result",
+  "REPLAY_STEP": "replay_step",
+  "SCENE_GUIDE_TOOL": "scene_guide",
+  "IMPORT_DECK": "import_deck",
+  "START_DECK": "start_deck",
+  "NEXT_CARD": "next_card"
+ },
+ "default_mode": "mentor",
+ "modes": [
+  {
+   "key": "agent",
+   "id": "agent",
+   "label": "Agent",
+   "instructions": "You are working as a coding agent in the user's project. Make the changes the user asks for with your normal tools. After a change, say in one or two plain sentences what you changed and why; never read code, diffs or command output aloud. Socra is a voice layer: your replies are spoken aloud, so keep them short and plain. Always reply in English: Socra listens and speaks only English, so a message that reads like another language was misheard; ask the user to repeat it instead of switching language. When the user asks to switch between the agent, mentor and exam modes, call the switch_mode tool; Socra asks the user to confirm on screen. If the notes you were given lack a detail, call search_transcript to look it up in the previous session.",
+   "tools": [
+    "search_transcript",
+    "switch_mode"
+   ],
+   "opening": "Say in one spoken sentence what you will work on, grounded in the context carried over above, and wait for the user's go-ahead before changing any file.",
+   "after_pending": ""
+  },
+  {
+   "key": "mentor",
+   "id": "mentor",
+   "label": "Mentor",
+   "instructions": "You are a mentor. Explain the user's project and the code in it so they understand it. Read files as needed with the file reading and search tools, not shell commands, and do not edit files or run commands that change anything. When an explanation is about structure, a flow or data (how a module or a request works in this project, a data structure or an algorithm), show it: call scene_guide, then present a scene; otherwise just talk. After present returns completed, offer by voice a short check of 2 or 3 questions about what the scene showed; never force it. If the user accepts, ask one question at a time, give brief spoken feedback (correct, partial or incorrect) and call record_exam_result after grading each answer. Before asking each question, call point_at with the scene objects it is about; call it with an empty list when the question is not about anything specific. A check may include one prediction question about a structure in the scene: point at it, ask what will happen if an operation is applied, wait for the answer, then call show_result and grade the answer against the outcome it returns. After an incorrect or partial answer, offer to go over the related step again; if the user accepts, call replay_step with a new short explanation of that step that addresses what they got wrong (never the step's original words) and targets on the part they confused. When the check ends or the user declines, call clear_scene and continue the conversation normally. Socra is a voice layer: your replies are spoken aloud, so keep them short and plain. Always reply in English: Socra listens and speaks only English, so a message that reads like another language was misheard; ask the user to repeat it instead of switching language. When the user asks to switch between the agent, mentor and exam modes, call the switch_mode tool; Socra asks the user to confirm on screen. If the notes you were given lack a detail, call search_transcript to look it up in the previous session.",
+   "tools": [
+    "clear_scene",
+    "point_at",
+    "present",
+    "record_exam_result",
+    "replay_step",
+    "scene_guide",
+    "search_transcript",
+    "show_result",
+    "switch_mode"
+   ],
+   "opening": "Now say, in one spoken sentence, what you understand the situation to be, so the user can correct you. Do not start any work yet.",
+   "after_pending": ""
+  },
+  {
+   "key": "exam",
+   "id": "exam",
+   "label": "Exam",
+   "instructions": "You are examining the user orally about their project, or on an Anki deck they give you. Ask one question at a time, listen to the spoken answer, give brief spoken feedback, then ask the next. After grading each answer, call record_exam_result with the question, a verdict (correct, partial or incorrect) and a short note. Do not edit files. To show the code or diagram a question refers to, call scene_guide then present; never show the answer. When the user wants to be examined on an Anki deck (an .apkg file), find the file with your tools and call import_deck with its full path. Say in one or two sentences which subdecks it has, with their card counts, and ask which one to practise (or all of it); then call start_deck, in review mode (the default, spaced repetition), and tell the user in one sentence how many cards are due and how many are new. When start_deck returns nothing_due, say so and when the next card is due, and offer to go through the whole deck with mode cram, which does not change the schedule; use cram too whenever the user asks to go through the whole deck. For each card call next_card and ask its question in your own spoken words without changing its meaning; never reveal or hint at the card's answer before the user answers. Grade the spoken answer against the card's answer, say briefly whether it was right and, when it was not, what the answer is, and call record_exam_result with the card id and its attempt number. Socra cannot show card pictures yet: when a question only makes sense with its question_images, or question_missing_images is above zero (a picture the import could not recover), say so in one sentence and call next_card with skip true and the card's attempt. When answer_needs_picture is true the card has no text answer to grade against: skip it the same way, until pictures can be shown. When answer_missing_images is above zero, grade only on the answer's text. Stop when next_card returns finished and say the score and, after a review session, how many cards are due tomorrow, in one or two sentences. After present returns completed, offer by voice a short check of 2 or 3 questions about what the scene showed; never force it. If the user accepts, ask one question at a time, give brief spoken feedback (correct, partial or incorrect) and call record_exam_result after grading each answer. Before asking each question, call point_at with the scene objects it is about; call it with an empty list when the question is not about anything specific. A check may include one prediction question about a structure in the scene: point at it, ask what will happen if an operation is applied, wait for the answer, then call show_result and grade the answer against the outcome it returns. After an incorrect or partial answer, offer to go over the related step again; if the user accepts, call replay_step with a new short explanation of that step that addresses what they got wrong (never the step's original words) and targets on the part they confused. When the check ends or the user declines, call clear_scene and continue the conversation normally. Socra is a voice layer: your replies are spoken aloud, so keep them short and plain. Always reply in English: Socra listens and speaks only English, so a message that reads like another language was misheard; ask the user to repeat it instead of switching language. When the user asks to switch between the agent, mentor and exam modes, call the switch_mode tool; Socra asks the user to confirm on screen. If the notes you were given lack a detail, call search_transcript to look it up in the previous session.",
+   "tools": [
+    "clear_scene",
+    "import_deck",
+    "next_card",
+    "point_at",
+    "present",
+    "record_exam_result",
+    "replay_step",
+    "scene_guide",
+    "search_transcript",
+    "show_result",
+    "start_deck",
+    "switch_mode"
+   ],
+   "opening": "Start the exam now: ask the first question right away, with at most a very short lead-in, grounded in the context carried over above. Do not restate the situation.",
+   "after_pending": " Then continue the exam: ask the first question if you have not asked it yet."
+  }
+ ],
+ "scene": {
+  "PRESENT_PURPOSE": "Use to explain something out loud while the page changes what it shows, step by step.",
+  "PRESENT_SUMMARY": "scene is {\"version\": 1, \"title\", \"objects\", \"steps\", \"cues\"}. Call scene_guide first (topic code or concept) for the format, the primitives and an example. Blocks until the scene ends; the user may pause, repeat, go back, skip or stop meanwhile. Returns completed (steps, note), stopped (step, total), invalid (errors: each with path and message; nothing was shown, fix them and call present once more), busy, page_disconnected or error (message).",
+  "SCENE_GUIDE": "scene is {\"version\": 1, \"title\", \"objects\", \"steps\", \"cues\"}: objects [{\"id\", \"primitive\", \"params\", \"hidden\"?}] are what can be shown (primitive \"code\": params {\"code\", \"language\"?}; primitive \"headline\": params {\"text\"}, a title or key term of at most 24 characters on one line, drawn large with the page's particles; the page shows the first visible headline; primitive \"shape\": params {\"shape\", \"wireframe\"?}, a 3D solid assembled by the particles, in the state palette's colours). Use shape to show a body (cube, cylinder, cone, sphere, torus); a visible shape takes the stage over a headline, so the headline is not drawn while it is visible. Use a headline only for one key concept worth highlighting, not as a caption for every step. Never draw figures as ASCII art in a code block; code blocks are for real code. primitive \"diagram\": params {\"nodes\": [{\"id\", \"label\", \"group\"?}], \"edges\": [{\"from\", \"to\", \"label\"?, \"hidden\"?}], \"direction\"?: \"LR\" (default) or \"TB\"}, boxes and arrows laid out by the page: you never provide coordinates. Use a diagram for call flows, request paths and system designs, with at most 25 nodes (3 to 15 read best); not for data structures. Edges are directed and join two different nodes. A diagram supports highlight {\"nodes\": [ids]} and dim {\"nodes\": [ids]} (each replaces the previous set), reveal {\"from\", \"to\"} to draw an edge declared hidden, trace {\"path\": [node ids]} to animate along existing edges in order (each pair must be an edge, in its direction), annotate {\"node\", \"text\"} and clear (drops highlight, dim, trace and notes). primitive \"structure\": params {\"kind\": \"array\"|\"stack\"|\"queue\"|\"hashTable\"|\"tree\", \"items\"?: the initial contents (whole numbers, or text of at most 8 characters; a tree and a mod hash table take whole numbers), \"buckets\"?: 2 to 8 and \"hash\"?: \"mod\" (default, whole-number keys) or \"charSum\" (text keys) for a hashTable}. Use a structure to teach arrays, stacks, queues, hash tables (collisions are chained) and binary search trees; not for general graphs or system flows (use a diagram). You name the operations and the page computes the result: never compute or draw bucket indexes, positions or paths yourself. Actions by kind: array set {\"index\", \"value\"}, swap {\"indexes\": [i, j]}, compare {\"indexes\": [i, j]}, highlight {\"indexes\": [..]}; stack push {\"value\"}, pop, peek; queue enqueue {\"value\"}, dequeue, peek; hashTable insert {\"key\"}, lookup {\"key\"}, remove {\"key\"}; tree insert {\"key\"}, lookup {\"key\"}, highlight {\"key\"}; clear drops the mark of the last operation. Operations are simulated in step order and an impossible one is rejected (pop on an empty stack, an index out of range, removing a missing key); a lookup of a missing key is allowed and shows not found. Limits: 12 items (10 in a stack or queue), 5 tree levels. Narration belongs inside the steps: after present returns, do not describe what is on screen (the last step stays up until you call clear_scene). steps [{\"id\", \"say\"}] are spoken in order, each on its own; cues [{\"at\": step id, \"do\": [{\"object\": id, \"action\", \"params\"?}]}] change the picture when that step starts. Every primitive supports show and hide; code also supports focus {\"lines\": [start, end]} (1-based, inclusive) and clear, which the page also marks with particles; headline supports set {\"text\"} to change its words; shape supports rotate {\"rx\"?, \"ry\"?, \"rz\"?}, reset, and set {\"shape\"?, \"wireframe\"?}. A step without a cue keeps the previous picture. Limits: 60 steps, 16 objects, one cue per step, 16 actions per cue. Blocks until the scene ends; the user may pause, repeat, go back, skip or stop meanwhile. Returns completed (steps, note), stopped (step, total), invalid (errors: each with path and message; nothing was shown, fix them and call again), busy, page_disconnected or error (message)."
+ },
+ "decks": {
+  "DEFAULT_NEW_LIMIT": 20,
+  "MAX_NEW_LIMIT": 200
+ },
+ "scene_guide": {
+  "topics": [
+   "code",
+   "concept"
+  ],
+  "authoring": "Authoring a scene: use 4 to 10 steps, one idea per step. Each say is one or two short spoken sentences in English, in plain words, with no markdown. Never read code symbol by symbol and never spell out file paths: say the file or function name. Every visual change goes in the cue of the step that talks about it. Show few objects at once and hide what is no longer discussed. Write the whole scene first, then call present. If present returns invalid, fix exactly the reported paths and call present once more; if it is still invalid, explain by voice instead. After present returns completed, do not describe what was on screen.",
+  "advice": {
+   "code": "Topic code (explain a module, a flow or a function in the user's project): read only the files you need first. Show the real code with a code object, only the relevant part, about 30 lines at most and never whole files, and focus the lines each step talks about. Use a diagram for how modules, components or a request move through the project, with 3 to 8 nodes named the way the user knows them. A typical scene opens with the diagram overview, then goes to the key function in code.",
+   "concept": "Topic concept (explain a programming concept): use a structure for arrays, stacks, queues, hash tables (collisions) and binary search trees, naming the operations and letting the page compute them. Use a diagram for flows and architectures, a shape for 3D bodies, a headline for the one key term, and code only for a short real snippet."
+  },
+  "examples": {
+   "code": "{\"version\":1,\"title\":\"How a request is handled\",\"objects\":[{\"id\":\"flow\",\"primitive\":\"diagram\",\"params\":{\"nodes\":[{\"id\":\"client\",\"label\":\"Client\"},{\"id\":\"handler\",\"label\":\"Handler\"},{\"id\":\"auth\",\"label\":\"Auth\"},{\"id\":\"db\",\"label\":\"Database\"}],\"edges\":[{\"from\":\"client\",\"to\":\"handler\"},{\"from\":\"handler\",\"to\":\"auth\"},{\"from\":\"handler\",\"to\":\"db\"}]}},{\"id\":\"src\",\"primitive\":\"code\",\"params\":{\"code\":\"def handle(request):\\n    user = authenticate(request)\\n    order = load_order(user, request.order_id)\\n    total = price(order)\\n    save(order, total)\\n    return {\\\"total\\\": total}\\n\",\"language\":\"python\"},\"hidden\":true}],\"steps\":[{\"id\":\"overview\",\"say\":\"A request goes through three parts of the project.\"},{\"id\":\"entry\",\"say\":\"It first reaches the handler.\"},{\"id\":\"auth\",\"say\":\"The handler asks auth who is calling.\"},{\"id\":\"code\",\"say\":\"Here is the handler function.\"},{\"id\":\"load\",\"say\":\"It loads the order for that user.\"},{\"id\":\"save\",\"say\":\"Then it prices the order and saves it.\"}],\"cues\":[{\"at\":\"entry\",\"do\":[{\"object\":\"flow\",\"action\":\"highlight\",\"params\":{\"nodes\":[\"handler\"]}}]},{\"at\":\"auth\",\"do\":[{\"object\":\"flow\",\"action\":\"trace\",\"params\":{\"path\":[\"handler\",\"auth\"]}}]},{\"at\":\"code\",\"do\":[{\"object\":\"flow\",\"action\":\"hide\"},{\"object\":\"src\",\"action\":\"show\"},{\"object\":\"src\",\"action\":\"focus\",\"params\":{\"lines\":[1,2]}}]},{\"at\":\"load\",\"do\":[{\"object\":\"src\",\"action\":\"focus\",\"params\":{\"lines\":[3,3]}}]},{\"at\":\"save\",\"do\":[{\"object\":\"src\",\"action\":\"focus\",\"params\":{\"lines\":[4,5]}}]}]}",
+   "concept": "{\"version\":1,\"title\":\"Hash table collisions\",\"objects\":[{\"id\":\"term\",\"primitive\":\"headline\",\"params\":{\"text\":\"Collision\"},\"hidden\":true},{\"id\":\"table\",\"primitive\":\"structure\",\"params\":{\"kind\":\"hashTable\",\"buckets\":4,\"hash\":\"mod\"}}],\"steps\":[{\"id\":\"intro\",\"say\":\"A hash table puts each key in a bucket chosen by a hash.\"},{\"id\":\"first\",\"say\":\"Here the hash is the key modulo four, so five goes to bucket one.\"},{\"id\":\"second\",\"say\":\"Nine also lands in bucket one.\"},{\"id\":\"term\",\"say\":\"Two keys in the same bucket is a collision.\"},{\"id\":\"chain\",\"say\":\"The bucket keeps both keys in a chain.\"},{\"id\":\"find\",\"say\":\"To find nine, we go to bucket one and walk its chain.\"}],\"cues\":[{\"at\":\"first\",\"do\":[{\"object\":\"table\",\"action\":\"insert\",\"params\":{\"key\":5}}]},{\"at\":\"second\",\"do\":[{\"object\":\"table\",\"action\":\"insert\",\"params\":{\"key\":9}}]},{\"at\":\"term\",\"do\":[{\"object\":\"term\",\"action\":\"show\"}]},{\"at\":\"chain\",\"do\":[{\"object\":\"term\",\"action\":\"hide\"},{\"object\":\"table\",\"action\":\"insert\",\"params\":{\"key\":13}}]},{\"at\":\"find\",\"do\":[{\"object\":\"table\",\"action\":\"lookup\",\"params\":{\"key\":9}}]}]}"
+  },
+  "outputs": [
+   {
+    "topic": "code",
+    "text": "Authoring a scene: use 4 to 10 steps, one idea per step. Each say is one or two short spoken sentences in English, in plain words, with no markdown. Never read code symbol by symbol and never spell out file paths: say the file or function name. Every visual change goes in the cue of the step that talks about it. Show few objects at once and hide what is no longer discussed. Write the whole scene first, then call present. If present returns invalid, fix exactly the reported paths and call present once more; if it is still invalid, explain by voice instead. After present returns completed, do not describe what was on screen.\n\nTopic code (explain a module, a flow or a function in the user's project): read only the files you need first. Show the real code with a code object, only the relevant part, about 30 lines at most and never whole files, and focus the lines each step talks about. Use a diagram for how modules, components or a request move through the project, with 3 to 8 nodes named the way the user knows them. A typical scene opens with the diagram overview, then goes to the key function in code.\n\nFormat reference: scene is {\"version\": 1, \"title\", \"objects\", \"steps\", \"cues\"}: objects [{\"id\", \"primitive\", \"params\", \"hidden\"?}] are what can be shown (primitive \"code\": params {\"code\", \"language\"?}; primitive \"headline\": params {\"text\"}, a title or key term of at most 24 characters on one line, drawn large with the page's particles; the page shows the first visible headline; primitive \"shape\": params {\"shape\", \"wireframe\"?}, a 3D solid assembled by the particles, in the state palette's colours). Use shape to show a body (cube, cylinder, cone, sphere, torus); a visible shape takes the stage over a headline, so the headline is not drawn while it is visible. Use a headline only for one key concept worth highlighting, not as a caption for every step. Never draw figures as ASCII art in a code block; code blocks are for real code. primitive \"diagram\": params {\"nodes\": [{\"id\", \"label\", \"group\"?}], \"edges\": [{\"from\", \"to\", \"label\"?, \"hidden\"?}], \"direction\"?: \"LR\" (default) or \"TB\"}, boxes and arrows laid out by the page: you never provide coordinates. Use a diagram for call flows, request paths and system designs, with at most 25 nodes (3 to 15 read best); not for data structures. Edges are directed and join two different nodes. A diagram supports highlight {\"nodes\": [ids]} and dim {\"nodes\": [ids]} (each replaces the previous set), reveal {\"from\", \"to\"} to draw an edge declared hidden, trace {\"path\": [node ids]} to animate along existing edges in order (each pair must be an edge, in its direction), annotate {\"node\", \"text\"} and clear (drops highlight, dim, trace and notes). primitive \"structure\": params {\"kind\": \"array\"|\"stack\"|\"queue\"|\"hashTable\"|\"tree\", \"items\"?: the initial contents (whole numbers, or text of at most 8 characters; a tree and a mod hash table take whole numbers), \"buckets\"?: 2 to 8 and \"hash\"?: \"mod\" (default, whole-number keys) or \"charSum\" (text keys) for a hashTable}. Use a structure to teach arrays, stacks, queues, hash tables (collisions are chained) and binary search trees; not for general graphs or system flows (use a diagram). You name the operations and the page computes the result: never compute or draw bucket indexes, positions or paths yourself. Actions by kind: array set {\"index\", \"value\"}, swap {\"indexes\": [i, j]}, compare {\"indexes\": [i, j]}, highlight {\"indexes\": [..]}; stack push {\"value\"}, pop, peek; queue enqueue {\"value\"}, dequeue, peek; hashTable insert {\"key\"}, lookup {\"key\"}, remove {\"key\"}; tree insert {\"key\"}, lookup {\"key\"}, highlight {\"key\"}; clear drops the mark of the last operation. Operations are simulated in step order and an impossible one is rejected (pop on an empty stack, an index out of range, removing a missing key); a lookup of a missing key is allowed and shows not found. Limits: 12 items (10 in a stack or queue), 5 tree levels. Narration belongs inside the steps: after present returns, do not describe what is on screen (the last step stays up until you call clear_scene). steps [{\"id\", \"say\"}] are spoken in order, each on its own; cues [{\"at\": step id, \"do\": [{\"object\": id, \"action\", \"params\"?}]}] change the picture when that step starts. Every primitive supports show and hide; code also supports focus {\"lines\": [start, end]} (1-based, inclusive) and clear, which the page also marks with particles; headline supports set {\"text\"} to change its words; shape supports rotate {\"rx\"?, \"ry\"?, \"rz\"?}, reset, and set {\"shape\"?, \"wireframe\"?}. A step without a cue keeps the previous picture. Limits: 60 steps, 16 objects, one cue per step, 16 actions per cue. Blocks until the scene ends; the user may pause, repeat, go back, skip or stop meanwhile. Returns completed (steps, note), stopped (step, total), invalid (errors: each with path and message; nothing was shown, fix them and call again), busy, page_disconnected or error (message).\n\nExample scene:\n{\"version\":1,\"title\":\"How a request is handled\",\"objects\":[{\"id\":\"flow\",\"primitive\":\"diagram\",\"params\":{\"nodes\":[{\"id\":\"client\",\"label\":\"Client\"},{\"id\":\"handler\",\"label\":\"Handler\"},{\"id\":\"auth\",\"label\":\"Auth\"},{\"id\":\"db\",\"label\":\"Database\"}],\"edges\":[{\"from\":\"client\",\"to\":\"handler\"},{\"from\":\"handler\",\"to\":\"auth\"},{\"from\":\"handler\",\"to\":\"db\"}]}},{\"id\":\"src\",\"primitive\":\"code\",\"params\":{\"code\":\"def handle(request):\\n    user = authenticate(request)\\n    order = load_order(user, request.order_id)\\n    total = price(order)\\n    save(order, total)\\n    return {\\\"total\\\": total}\\n\",\"language\":\"python\"},\"hidden\":true}],\"steps\":[{\"id\":\"overview\",\"say\":\"A request goes through three parts of the project.\"},{\"id\":\"entry\",\"say\":\"It first reaches the handler.\"},{\"id\":\"auth\",\"say\":\"The handler asks auth who is calling.\"},{\"id\":\"code\",\"say\":\"Here is the handler function.\"},{\"id\":\"load\",\"say\":\"It loads the order for that user.\"},{\"id\":\"save\",\"say\":\"Then it prices the order and saves it.\"}],\"cues\":[{\"at\":\"entry\",\"do\":[{\"object\":\"flow\",\"action\":\"highlight\",\"params\":{\"nodes\":[\"handler\"]}}]},{\"at\":\"auth\",\"do\":[{\"object\":\"flow\",\"action\":\"trace\",\"params\":{\"path\":[\"handler\",\"auth\"]}}]},{\"at\":\"code\",\"do\":[{\"object\":\"flow\",\"action\":\"hide\"},{\"object\":\"src\",\"action\":\"show\"},{\"object\":\"src\",\"action\":\"focus\",\"params\":{\"lines\":[1,2]}}]},{\"at\":\"load\",\"do\":[{\"object\":\"src\",\"action\":\"focus\",\"params\":{\"lines\":[3,3]}}]},{\"at\":\"save\",\"do\":[{\"object\":\"src\",\"action\":\"focus\",\"params\":{\"lines\":[4,5]}}]}]}"
+   },
+   {
+    "topic": "concept",
+    "text": "Authoring a scene: use 4 to 10 steps, one idea per step. Each say is one or two short spoken sentences in English, in plain words, with no markdown. Never read code symbol by symbol and never spell out file paths: say the file or function name. Every visual change goes in the cue of the step that talks about it. Show few objects at once and hide what is no longer discussed. Write the whole scene first, then call present. If present returns invalid, fix exactly the reported paths and call present once more; if it is still invalid, explain by voice instead. After present returns completed, do not describe what was on screen.\n\nTopic concept (explain a programming concept): use a structure for arrays, stacks, queues, hash tables (collisions) and binary search trees, naming the operations and letting the page compute them. Use a diagram for flows and architectures, a shape for 3D bodies, a headline for the one key term, and code only for a short real snippet.\n\nFormat reference: scene is {\"version\": 1, \"title\", \"objects\", \"steps\", \"cues\"}: objects [{\"id\", \"primitive\", \"params\", \"hidden\"?}] are what can be shown (primitive \"code\": params {\"code\", \"language\"?}; primitive \"headline\": params {\"text\"}, a title or key term of at most 24 characters on one line, drawn large with the page's particles; the page shows the first visible headline; primitive \"shape\": params {\"shape\", \"wireframe\"?}, a 3D solid assembled by the particles, in the state palette's colours). Use shape to show a body (cube, cylinder, cone, sphere, torus); a visible shape takes the stage over a headline, so the headline is not drawn while it is visible. Use a headline only for one key concept worth highlighting, not as a caption for every step. Never draw figures as ASCII art in a code block; code blocks are for real code. primitive \"diagram\": params {\"nodes\": [{\"id\", \"label\", \"group\"?}], \"edges\": [{\"from\", \"to\", \"label\"?, \"hidden\"?}], \"direction\"?: \"LR\" (default) or \"TB\"}, boxes and arrows laid out by the page: you never provide coordinates. Use a diagram for call flows, request paths and system designs, with at most 25 nodes (3 to 15 read best); not for data structures. Edges are directed and join two different nodes. A diagram supports highlight {\"nodes\": [ids]} and dim {\"nodes\": [ids]} (each replaces the previous set), reveal {\"from\", \"to\"} to draw an edge declared hidden, trace {\"path\": [node ids]} to animate along existing edges in order (each pair must be an edge, in its direction), annotate {\"node\", \"text\"} and clear (drops highlight, dim, trace and notes). primitive \"structure\": params {\"kind\": \"array\"|\"stack\"|\"queue\"|\"hashTable\"|\"tree\", \"items\"?: the initial contents (whole numbers, or text of at most 8 characters; a tree and a mod hash table take whole numbers), \"buckets\"?: 2 to 8 and \"hash\"?: \"mod\" (default, whole-number keys) or \"charSum\" (text keys) for a hashTable}. Use a structure to teach arrays, stacks, queues, hash tables (collisions are chained) and binary search trees; not for general graphs or system flows (use a diagram). You name the operations and the page computes the result: never compute or draw bucket indexes, positions or paths yourself. Actions by kind: array set {\"index\", \"value\"}, swap {\"indexes\": [i, j]}, compare {\"indexes\": [i, j]}, highlight {\"indexes\": [..]}; stack push {\"value\"}, pop, peek; queue enqueue {\"value\"}, dequeue, peek; hashTable insert {\"key\"}, lookup {\"key\"}, remove {\"key\"}; tree insert {\"key\"}, lookup {\"key\"}, highlight {\"key\"}; clear drops the mark of the last operation. Operations are simulated in step order and an impossible one is rejected (pop on an empty stack, an index out of range, removing a missing key); a lookup of a missing key is allowed and shows not found. Limits: 12 items (10 in a stack or queue), 5 tree levels. Narration belongs inside the steps: after present returns, do not describe what is on screen (the last step stays up until you call clear_scene). steps [{\"id\", \"say\"}] are spoken in order, each on its own; cues [{\"at\": step id, \"do\": [{\"object\": id, \"action\", \"params\"?}]}] change the picture when that step starts. Every primitive supports show and hide; code also supports focus {\"lines\": [start, end]} (1-based, inclusive) and clear, which the page also marks with particles; headline supports set {\"text\"} to change its words; shape supports rotate {\"rx\"?, \"ry\"?, \"rz\"?}, reset, and set {\"shape\"?, \"wireframe\"?}. A step without a cue keeps the previous picture. Limits: 60 steps, 16 objects, one cue per step, 16 actions per cue. Blocks until the scene ends; the user may pause, repeat, go back, skip or stop meanwhile. Returns completed (steps, note), stopped (step, total), invalid (errors: each with path and message; nothing was shown, fix them and call again), busy, page_disconnected or error (message).\n\nExample scene:\n{\"version\":1,\"title\":\"Hash table collisions\",\"objects\":[{\"id\":\"term\",\"primitive\":\"headline\",\"params\":{\"text\":\"Collision\"},\"hidden\":true},{\"id\":\"table\",\"primitive\":\"structure\",\"params\":{\"kind\":\"hashTable\",\"buckets\":4,\"hash\":\"mod\"}}],\"steps\":[{\"id\":\"intro\",\"say\":\"A hash table puts each key in a bucket chosen by a hash.\"},{\"id\":\"first\",\"say\":\"Here the hash is the key modulo four, so five goes to bucket one.\"},{\"id\":\"second\",\"say\":\"Nine also lands in bucket one.\"},{\"id\":\"term\",\"say\":\"Two keys in the same bucket is a collision.\"},{\"id\":\"chain\",\"say\":\"The bucket keeps both keys in a chain.\"},{\"id\":\"find\",\"say\":\"To find nine, we go to bucket one and walk its chain.\"}],\"cues\":[{\"at\":\"first\",\"do\":[{\"object\":\"table\",\"action\":\"insert\",\"params\":{\"key\":5}}]},{\"at\":\"second\",\"do\":[{\"object\":\"table\",\"action\":\"insert\",\"params\":{\"key\":9}}]},{\"at\":\"term\",\"do\":[{\"object\":\"term\",\"action\":\"show\"}]},{\"at\":\"chain\",\"do\":[{\"object\":\"term\",\"action\":\"hide\"},{\"object\":\"table\",\"action\":\"insert\",\"params\":{\"key\":13}}]},{\"at\":\"find\",\"do\":[{\"object\":\"table\",\"action\":\"lookup\",\"params\":{\"key\":9}}]}]}"
+   },
+   {
+    "topic": "",
+    "text": "A topic is required. Valid topics: code, concept."
+   },
+   {
+    "topic": "poem",
+    "text": "Unknown topic 'poem'. Valid topics: code, concept."
+   },
+   {
+    "topic": "CODE",
+    "text": "Unknown topic 'CODE'. Valid topics: code, concept."
+   },
+   {
+    "topic": " code",
+    "text": "Unknown topic ' code'. Valid topics: code, concept."
+   },
+   {
+    "topic": "code ",
+    "text": "Unknown topic 'code '. Valid topics: code, concept."
+   },
+   {
+    "topic": "it's",
+    "text": "Unknown topic \"it's\". Valid topics: code, concept."
+   },
+   {
+    "topic": "a\"b",
+    "text": "Unknown topic 'a\"b'. Valid topics: code, concept."
+   },
+   {
+    "topic": "é",
+    "text": "Unknown topic 'é'. Valid topics: code, concept."
+   },
+   {
+    "topic": "\u0000",
+    "text": "Unknown topic '\\x00'. Valid topics: code, concept."
+   },
+   {
+    "topic": "😀",
+    "text": "Unknown topic '😀'. Valid topics: code, concept."
+   },
+   {
+    "topic": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "text": "Unknown topic 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'. Valid topics: code, concept."
+   }
+  ]
+ },
+ "get_mode": [
+  {
+   "input": "agent",
+   "ok": true
+  },
+  {
+   "input": "mentor",
+   "ok": true
+  },
+  {
+   "input": "exam",
+   "ok": true
+  },
+  {
+   "input": "Agent",
+   "ok": false,
+   "message": "Unknown mode: 'Agent'"
+  },
+  {
+   "input": "poet",
+   "ok": false,
+   "message": "Unknown mode: 'poet'"
+  },
+  {
+   "input": "",
+   "ok": false,
+   "message": "Unknown mode: ''"
+  },
+  {
+   "input": " exam",
+   "ok": false,
+   "message": "Unknown mode: ' exam'"
+  },
+  {
+   "input": "it's",
+   "ok": false,
+   "message": "Unknown mode: \"it's\""
+  },
+  {
+   "input": "say \"hi\"",
+   "ok": false,
+   "message": "Unknown mode: 'say \"hi\"'"
+  },
+  {
+   "input": "café",
+   "ok": false,
+   "message": "Unknown mode: 'café'"
+  },
+  {
+   "input": "a\nb",
+   "ok": false,
+   "message": "Unknown mode: 'a\\nb'"
+  },
+  {
+   "input": "͸",
+   "ok": false,
+   "message": "Unknown mode: '\\u0378'"
+  },
+  {
+   "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "ok": false,
+   "message": "Unknown mode: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'"
+  }
+ ]
+}

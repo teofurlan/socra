@@ -1,0 +1,95 @@
+{
+ "specs": [
+  {
+   "id": "switch_mode",
+   "description": "Ask to switch this project session to another mode. Use it when the user asks to be examined or to be mentored, or to go back to coding. Socra shows the user a confirmation and switches only if they accept, so say you asked and wait.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"mode\":{\"type\":\"string\",\"enum\":[\"agent\",\"mentor\",\"exam\"]}},\"required\":[\"mode\"]}"
+  },
+  {
+   "id": "search_transcript",
+   "description": "Search the previous session's transcript for a word or phrase when the handoff notes lack a detail.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"query\"]}"
+  },
+  {
+   "id": "record_exam_result",
+   "description": "Record the verdict on one answer to an exam or check question after grading it. For a deck card, pass its id as card and the attempt number next_card gave with it: a partial or incorrect card is asked again later, and a verdict for an earlier draw of the card (this exam or a previous one) is refused.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"question\":{\"type\":\"string\"},\"verdict\":{\"type\":\"string\",\"enum\":[\"correct\",\"partial\",\"incorrect\"]},\"note\":{\"type\":\"string\"},\"card\":{\"type\":\"string\",\"description\":\"Id of the deck card graded, from next_card\"},\"attempt\":{\"type\":\"integer\",\"description\":\"The attempt of that card, from next_card\"}},\"required\":[\"question\",\"verdict\"]}"
+  },
+  {
+   "id": "scene_guide",
+   "description": "Call before present. Returns how to write a narrated scene (rules, format, primitives) and an example. topic is code to explain a module, flow or function of the project, or concept to explain a programming concept.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\",\"enum\":[\"code\",\"concept\"]}},\"required\":[\"topic\"]}"
+  },
+  {
+   "id": "present",
+   "description": "Use to explain something out loud while the page changes what it shows, step by step. scene is {\"version\": 1, \"title\", \"objects\", \"steps\", \"cues\"}. Call scene_guide first (topic code or concept) for the format, the primitives and an example. Blocks until the scene ends; the user may pause, repeat, go back, skip or stop meanwhile. Returns completed (steps, note), stopped (step, total), invalid (errors: each with path and message; nothing was shown, fix them and call present once more), busy, page_disconnected or error (message).",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"scene\":{\"type\":\"object\",\"description\":\"The narrated scene to play.\"}},\"required\":[\"scene\"]}"
+  },
+  {
+   "id": "clear_scene",
+   "description": "Removes the finished scene from the user's screen. Call it when the check after a scene ends or is declined. A scene that is still playing is not removed.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{}}"
+  },
+  {
+   "id": "point_at",
+   "description": "Highlights objects of the finished scene on the user's screen while you ask about them. Call it right before asking each check question; an empty list removes the highlight. Object ids must be code, diagram or structure objects of the scene you presented. Parts: a diagram node id; in a structure cell:<index>, bucket:<b>, entry:<b>:<pos> or node:<key>; code uses lines [start, end] (1-based). Invalid targets come back as errors and nothing is highlighted.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"targets\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"object\":{\"type\":\"string\",\"description\":\"Id of an object of the scene\"},\"part\":{\"type\":\"string\",\"description\":\"Optional part of the object\"},\"lines\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"minItems\":2,\"maxItems\":2,\"description\":\"Code only: [start, end] line range\"}},\"required\":[\"object\"]}}},\"required\":[\"targets\"]}"
+  },
+  {
+   "id": "show_result",
+   "description": "Shows the real outcome of one operation on a structure of the finished scene, animated on the user's screen, for a prediction question. Ask the question first (point_at the structure, say what will be done, e.g. insert 12), wait for the answer, then call this and grade the answer against the outcome text it returns. object is the structure's id; op is an operation like a scene cue uses for that kind: array set {index, value}, swap or compare {indexes}, highlight {indexes}; stack push {value} or pop; queue enqueue {value} or dequeue; hashTable and tree insert, lookup {key} (also remove for hashTable, highlight for tree). It applies to what is on screen now, so calls chain. Invalid input comes back as errors and nothing is shown.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"object\":{\"type\":\"string\",\"description\":\"Id of a structure object of the scene\"},\"op\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"description\":\"Operation name, e.g. \\\"insert\\\"\"},\"params\":{\"type\":\"object\",\"description\":\"Its params, e.g. {\\\"key\\\": 12}\"}},\"required\":[\"action\"]}},\"required\":[\"object\",\"op\"]}"
+  },
+  {
+   "id": "replay_step",
+   "description": "Goes over one step of the finished scene again: its picture is shown again and you say a NEW short explanation of it. Use it when the user accepts your offer to see the related step again after a miss. step is a step id of the scene (an unknown id comes back with the valid ones). say is required: what you will say, written for what this user got wrong, never the step's original words (that is rejected). targets, optional, highlights the part they confused, same shape as point_at, checked before anything plays. Returns once it has played, or stopped.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"step\":{\"type\":\"string\",\"description\":\"Id of a step of the scene\"},\"say\":{\"type\":\"string\",\"description\":\"Your new short explanation, aimed at the user's mistake\"},\"targets\":{\"type\":\"array\",\"description\":\"Optional objects to highlight, same shape as point_at targets\",\"items\":{\"type\":\"object\"}}},\"required\":[\"step\",\"say\"]}"
+  },
+  {
+   "id": "import_deck",
+   "description": "Imports an Anki deck (.apkg) so you can examine the user on its cards. path is the file's full path; find it with your tools. Importing the same file again is instant. Returns the deck id, its card count and its subdecks (path and cards), or an error.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Full path of the .apkg file\"}},\"required\":[\"path\"]}"
+  },
+  {
+   "id": "start_deck",
+   "description": "Starts an exam on an imported deck; missed cards are asked again later. subdeck is a path from import_deck (Parent::Child) and includes every deck below it; omit it for the whole deck. mode review (the default) is spaced repetition: it asks the cards due now, then up to new_limit new ones (default 20), and schedules each answer; the reply gives due and new counts. When nothing is due it does not start an exam and returns status nothing_due with the card count and next_due (ISO time). mode cram asks every card in random order and never changes the schedule. Replaces any deck exam in progress.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"deck\":{\"type\":\"string\",\"description\":\"Deck id from import_deck\"},\"subdeck\":{\"type\":\"string\",\"description\":\"Optional subdeck path\"},\"mode\":{\"type\":\"string\",\"enum\":[\"review\",\"cram\"],\"description\":\"review (default) or cram\"},\"new_limit\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":200,\"description\":\"Most new cards a review session adds to the due ones (default 20)\"}},\"required\":[\"deck\"]}"
+  },
+  {
+   "id": "next_card",
+   "description": "Draws the next card of the deck exam: card id, question, answer (only for grading; never say it before the user answers), question_images and answer_images (deck:<id>/<file> names of the card's pictures), question_missing_images and answer_missing_images (pictures the import could not recover), answer_needs_picture (the answer has no text, so it cannot be graded), attempt (pass it to record_exam_result), position of total and whether it is a retry. A card drawn and not graded comes back at the end; pass skip true and that card's attempt to drop it instead (a card you cannot ask): a skip for an earlier draw is refused. Returns finished with the score when no card is left; after a review session it also gives due_tomorrow, the number of the subdeck's cards due within the next 24 hours.",
+   "schema_json": "{\"type\":\"object\",\"properties\":{\"skip\":{\"type\":\"boolean\",\"description\":\"Drop the ungraded card just drawn instead of asking it again later\"},\"attempt\":{\"type\":\"integer\",\"description\":\"With skip: the attempt of the card to drop, from next_card\"}}}"
+  }
+ ],
+ "specs_for": {
+  "agent": [
+   "switch_mode",
+   "search_transcript"
+  ],
+  "mentor": [
+   "switch_mode",
+   "search_transcript",
+   "record_exam_result",
+   "scene_guide",
+   "present",
+   "clear_scene",
+   "point_at",
+   "show_result",
+   "replay_step"
+  ],
+  "exam": [
+   "switch_mode",
+   "search_transcript",
+   "record_exam_result",
+   "scene_guide",
+   "present",
+   "clear_scene",
+   "point_at",
+   "show_result",
+   "replay_step",
+   "import_deck",
+   "start_deck",
+   "next_card"
+  ]
+ }
+}
