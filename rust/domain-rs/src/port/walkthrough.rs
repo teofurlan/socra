@@ -114,11 +114,20 @@ mod tests {
     }
 
     #[test]
-    fn english_and_spanish_phrases_map_to_commands() {
+    fn english_phrases_map_to_commands() {
         assert_eq!(command("Go back").as_deref(), Some("back"));
         assert_eq!(command("that's enough!").as_deref(), Some("stop"));
-        assert_eq!(command("Por favor, repítelo").as_deref(), Some("repeat"));
-        assert_eq!(command("para").as_deref(), Some("stop"));
+    }
+
+    #[test]
+    fn spanish_phrases_map_to_commands_only_when_spanish_is_active() {
+        // The language's own phrases and polite words come from SOCRA_LANGUAGE at start.
+        let spanish = super::super::speech::LANGUAGE.code == "es";
+        assert_eq!(
+            command("Por favor, repítelo").as_deref(),
+            spanish.then_some("repeat")
+        );
+        assert_eq!(command("para").as_deref(), spanish.then_some("stop"));
     }
 
     #[test]
