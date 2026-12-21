@@ -16,6 +16,7 @@ plan and the claims.
 - ADR-006: two `speakable_text` write-back cases are known failures (user's call).
 - ADR-007: record, diff and gate with `SOCRA_LANGUAGE=es`.
 - ADR-008: a unit's bridge ports only what a recording can verify; the rest waits for the lift.
+- ADR-009: from wave 1 on, units are written by hand in `server-rs`, pinned by tests translated from pytest.
 
 ## Units
 
@@ -24,12 +25,12 @@ Waves from `rust-anything analyze . --whole-app --lang python --include 'server/
 | Wave | Unit | Lines | State |
 | ---: | --- | ---: | --- |
 | 0 | `server/src/socra_server/domain/` | 2863 | recordable surface done 2026-12-20: crate `domain-rs` ports 19 functions and `SentenceSplitter`, gate passed with 2 known failures (ADR-006), 4802/4804 with `SOCRA_LANGUAGE=es` (ADR-007); 14 functions and about 45 classes stay in Python until the lift (ADR-008, listed in `domain-rs/README.md`) |
-| 1 | `server/src/socra_server/ports.py` | 121 | open |
-| 1 | `server/src/socra_server/walkthrough.py` | 229 | open |
-| 2 | `server/src/socra_server/agent_registry.py` | 51 | open |
-| 2 | `server/src/socra_server/socra_tools.py` | 374 | open |
+| 1 | `server/src/socra_server/ports.py` | 121 | in progress: by hand in `server-rs` (ADR-009); `bridge` keeps every export in Python |
+| 1 | `server/src/socra_server/walkthrough.py` | 229 | in progress: by hand in `server-rs` (ADR-009); `bridge` keeps every export in Python |
+| 2 | `server/src/socra_server/agent_registry.py` | 51 | open; `bridge` keeps every export in Python (ADR-009) |
+| 2 | `server/src/socra_server/socra_tools.py` | 374 | open; `bridge` keeps every export in Python (ADR-009) |
 | 3 | `adapters/`, `app.py`, `entrypoints/` (tangled, one piece) | 3452 | open |
-| 4 | `server/src/socra_server/deck_session.py` | 299 | open |
+| 4 | `server/src/socra_server/deck_session.py` | 299 | open; `bridge` keeps every export in Python (ADR-009) |
 | 5 | `server/src/socra_server/agent_app.py` | 1063 | open |
 | 6 | `server/src/socra_server/__main__.py` | 318 | open |
 
@@ -44,7 +45,6 @@ Waves from `rust-anything analyze . --whole-app --lang python --include 'server/
 ## Open questions
 
 - Error text: is the exact wording of error messages part of the contract?
-- Async runtime: tokio in place of asyncio and anyio.
 - Wave 3: port the tangled `adapters/`, `app.py` and `entrypoints/` as one piece.
 - Crates for `mcp`, `claude-agent-sdk`, `piper-tts`, `faster-whisper`, `fsrs`, `zstandard`,
   `soundfile`, `huggingface-hub` (waiting on research).

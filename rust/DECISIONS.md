@@ -123,3 +123,26 @@ by Rust tests and the Python suite, not by recorded cases.
 
 Consequences: About a third of the domain's public functions, and all of its dataclasses, still run
 in Python after wave 0. `MAP.md` reports both numbers for each unit.
+
+## ADR-009: From wave 1 on, units are written by hand in one crate
+
+Status: accepted (2026-12-21)
+
+Context: `rust-anything bridge` refuses every export of `ports.py` and `walkthrough.py` (wave 1),
+`agent_registry.py` and `socra_tools.py` (wave 2) and `deck_session.py` (wave 4). They are Protocol
+classes, classes with async methods or `@property` methods, a constructor with keyword-only
+parameters, and dataclasses; rust-anything 6.3.0 keeps all of them in Python. So after wave 0 the
+per-unit record and diff loop has nothing to verify. The alternatives were to stop the port at the
+domain, or to plan only the final binary and write no Rust until then.
+
+Decision: The units from wave 1 on are written by hand in one crate, `rust/server-rs` (a library
+now, the binary at the lift). Each unit is pinned by Rust tests translated from its pytest suite.
+When a test needs a value that Python domain code still computes (for example a scene's state at a
+step), the value is taken by running the Python original, never derived by hand. The async runtime
+is tokio, which `rmcp` already requires (`research/mcp-agent-async.md`). The crate does not depend
+on `domain-rs`, a PyO3 extension: the domain items a unit needs are written by hand in
+`server-rs/src/domain/`, and `domain-rs`'s ported modules move in at the lift.
+
+Consequences: These units have no recorded diff; their tests and the Python suite are the evidence.
+The running app keeps calling the Python code until the lift, so the Rust units are not exercised
+end to end before then. The open question on the async runtime is settled.
