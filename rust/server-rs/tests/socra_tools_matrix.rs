@@ -146,7 +146,7 @@ async fn replay_matrix(language: Language, fixture: &str) {
     assert_eq!(handlers.len(), 12, "every handler is in the matrix");
     // The documented differences: 58 values Rust cannot hold and the beyond-`i64` cases.
     assert_eq!(unrepresentable, 58);
-    assert!(differences > 0);
+    assert_eq!(differences, 40, "the replayed beyond-`i64` cases");
 }
 
 #[tokio::test]
