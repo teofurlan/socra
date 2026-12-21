@@ -14,8 +14,8 @@ handler returned (`result.ok`) or the exception class and message it raised (`re
 the toolbox calls it made, in order, as `[method, arg, ...]` with every default filled in.
 
 Values Rust cannot represent are kept as cases with `representable: false` (`args` is null and
-`args_repr` is Python's repr of them): an int beyond the u64 range, NaN and Infinity are not
-valid `serde_json::Value`s. A recorded int beyond i64 at the top level of a call is written as
+`args_repr` is Python's repr of them): `serde_json` reads an int outside `i64::MIN..=u64::MAX`
+as a rounded float, and rejects NaN and Infinity. A recorded int beyond i64 at the top level of a call is written as
 `{"$bigint": "<digits>"}` and the case has `beyond_i64: true`: the Rust port takes `i64`
 (see README, "Differences from Python"). A bool search `limit` is recorded as 0 or 1 for the same
 reason.
