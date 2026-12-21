@@ -544,7 +544,7 @@ impl Kind {
 /// Port of `item_problem` for any JSON value (`structures.py:59`).
 pub(super) fn item_problem_value(value: &Value) -> Option<String> {
     match view(value) {
-        Py::Int(i) => (i.abs() > MAX_NUMBER)
+        Py::Int(i) => (i.unsigned_abs() > MAX_NUMBER.unsigned_abs())
             .then(|| format!("numbers are between -{MAX_NUMBER} and {MAX_NUMBER}, got {i}")),
         Py::Big(b) => Some(format!(
             "numbers are between -{MAX_NUMBER} and {MAX_NUMBER}, got {b}"
@@ -584,7 +584,7 @@ fn show(value: &Value) -> String {
 fn key_problem(holder: &Value, key: &Value) -> R<Option<String>> {
     let kind = subscript_str(holder, "kind")?;
     if is_str(kind, "tree") {
-        let ok = matches!(view(key), Py::Int(i) if i.abs() <= MAX_NUMBER);
+        let ok = matches!(view(key), Py::Int(i) if i.unsigned_abs() <= MAX_NUMBER.unsigned_abs());
         return Ok((!ok).then(|| {
             format!("tree keys must be whole numbers between -{MAX_NUMBER} and {MAX_NUMBER}")
         }));
@@ -1305,6 +1305,20 @@ mod tests {
         assert_eq!(
             item_problem(json!(1.5)).unwrap().unwrap(),
             "a value must be a whole number or text"
+        );
+    }
+
+    #[test]
+    fn the_smallest_128_bit_int_is_out_of_range_not_an_overflow() {
+        let min = json!({"$int": i128::MIN.to_string()});
+        assert_eq!(
+            item_problem_value(&min).unwrap(),
+            format!("numbers are between -9999 and 9999, got {}", i128::MIN)
+        );
+        let tree = json!({"kind": "tree"});
+        assert_eq!(
+            key_problem(&tree, &min).unwrap().unwrap(),
+            "tree keys must be whole numbers between -9999 and 9999"
         );
     }
 
