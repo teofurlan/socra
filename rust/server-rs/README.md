@@ -89,8 +89,14 @@ differences; each is also marked `Rust:` in the source.
   session clamps `new_limit` to `0..=MAX_NEW_LIMIT`, and a search limit only needs to be large).
   A bool search `limit` reaches the toolbox as 1 (`True`) as an `i64`; `False` is not `> 0`, so
   the default applies, as in Python.
-- **Values a `serde_json::Value` cannot hold.** Ints beyond `u64`, `NaN` and `Infinity`
-  (`json.loads` accepts the last two) never arrive. In Python `int(inf)` raises `OverflowError`,
+- **Values a `serde_json::Value` cannot hold.** Without `arbitrary_precision` (a later wave owns
+  the boundary), `serde_json` reads a JSON int outside `i64`/`u64` as a rounded `f64`, so it does
+  arrive, as a float: `100000000000000000000` is `1e20` (`py_str` gives `1e+20`, `py_is_int` is
+  false, so a search `limit` of that value takes the default 5, where Python uses it),
+  `-9223372036854775809` is `-9.223372036854776e+18` and `18446744073709551616` is
+  `1.8446744073709552e+19`. A JSON `-0` is `-0.0` (Python: the int `0`, `str` gives `0`). A float
+  text beyond `f64` (`1e400`) is a parse error (Python: `inf`), and `NaN` and `Infinity`
+  (`json.loads` accepts them) are rejected too. In Python `int(inf)` raises `OverflowError`,
   which `except (TypeError, ValueError)` does not catch, so the handler raises; that cannot happen
   here. The handler matrix keeps these 58 cases marked `representable: false` and the test checks
   that they are exactly these.

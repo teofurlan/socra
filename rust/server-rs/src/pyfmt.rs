@@ -12,8 +12,11 @@
 //! `port/sentences.rs` (`py_strip`), which are gate-verified against Python; the rest is new.
 //! `domain-rs` is not a dependency (ADR-009).
 //!
-//! // Rust: an int beyond `i64` is `PyInt::Huge`, since a port argument is an `i64`; one beyond
-//! `u64`, NaN and Infinity cannot be a `Value` at all (`serde_json` rejects or rounds them).
+//! // Rust: an int beyond `i64` is `PyInt::Huge`, since a port argument is an `i64`. Without
+//! `arbitrary_precision`, an int beyond `u64` (or below `i64::MIN`) arrives as a rounded float
+//! (`100000000000000000000` is `1e20`: `py_str` gives `1e+20` and `py_is_int` is false) and a JSON
+//! `-0` as `-0.0` (Python: the int `0`); NaN, Infinity and a float text beyond `f64` (`1e400`)
+//! are rejected by `serde_json`. A later wave owns that boundary.
 
 use serde_json::Value;
 use unicode_general_category::{GeneralCategory as Gc, get_general_category};

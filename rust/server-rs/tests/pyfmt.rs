@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use server_rs::pyfmt::{
-    PyInt, py_decimal, py_float_repr, py_int, py_is_printable, py_isspace, py_repr, py_str,
-    py_strip, py_truthy,
+    PyInt, py_decimal, py_float_repr, py_int, py_is_int, py_is_printable, py_isspace, py_repr,
+    py_str, py_strip, py_truthy,
 };
 
 fn pyunicode() -> Value {
@@ -182,4 +182,25 @@ fn float_repr_follows_python_around_the_scientific_thresholds() {
     ] {
         assert_eq!(py_float_repr(x), text);
     }
+}
+
+/// What `json.loads` and a `serde_json` without `arbitrary_precision` do differently with a JSON
+/// number the `Value` cannot hold exactly. Python: the exact int, or `inf`, or the int `0`. The
+/// differences are documented in the README; this test keeps them from changing unnoticed.
+#[test]
+fn json_numbers_beyond_the_value_arrive_as_floats_unlike_python() {
+    for (text, shown, is_int) in [
+        ("100000000000000000000", "1e+20", false),
+        ("18446744073709551615", "18446744073709551615", true),
+        ("18446744073709551616", "1.8446744073709552e+19", false),
+        ("-9223372036854775808", "-9223372036854775808", true),
+        ("-9223372036854775809", "-9.223372036854776e+18", false),
+        ("-0", "-0.0", false),
+        ("0", "0", true),
+    ] {
+        let value: Value = serde_json::from_str(text).expect("a JSON number");
+        assert_eq!(py_str(&value), shown, "{text}");
+        assert_eq!(py_is_int(&value), is_int, "{text}");
+    }
+    assert!(serde_json::from_str::<Value>("1e400").is_err());
 }
