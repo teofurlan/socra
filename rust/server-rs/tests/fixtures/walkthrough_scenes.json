@@ -1,0 +1,166 @@
+{
+  "code": "a = 1\nb = 2\nc = a + b\nprint(c)",
+  "wav_base64": "UklGRmQBAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YUABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+  "scenes": {
+    "steps_1": {
+      "title": "",
+      "objects": [
+        {
+          "id": "code",
+          "primitive": "code",
+          "params": {
+            "code": "a = 1\nb = 2\nc = a + b\nprint(c)",
+            "language": "python"
+          },
+          "hidden": false
+        }
+      ],
+      "steps": [
+        {
+          "id": "s1",
+          "say": "Step 1."
+        }
+      ],
+      "states": [
+        {
+          "code": {
+            "visible": true,
+            "lines": [
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    "steps_2": {
+      "title": "",
+      "objects": [
+        {
+          "id": "code",
+          "primitive": "code",
+          "params": {
+            "code": "a = 1\nb = 2\nc = a + b\nprint(c)",
+            "language": "python"
+          },
+          "hidden": false
+        }
+      ],
+      "steps": [
+        {
+          "id": "s1",
+          "say": "Step 1."
+        },
+        {
+          "id": "s2",
+          "say": "Step 2."
+        }
+      ],
+      "states": [
+        {
+          "code": {
+            "visible": true,
+            "lines": [
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "code": {
+            "visible": true,
+            "lines": [
+              2,
+              2
+            ]
+          }
+        }
+      ]
+    },
+    "steps_3": {
+      "title": "",
+      "objects": [
+        {
+          "id": "code",
+          "primitive": "code",
+          "params": {
+            "code": "a = 1\nb = 2\nc = a + b\nprint(c)",
+            "language": "python"
+          },
+          "hidden": false
+        }
+      ],
+      "steps": [
+        {
+          "id": "s1",
+          "say": "Step 1."
+        },
+        {
+          "id": "s2",
+          "say": "Step 2."
+        },
+        {
+          "id": "s3",
+          "say": "Step 3."
+        }
+      ],
+      "states": [
+        {
+          "code": {
+            "visible": true,
+            "lines": [
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "code": {
+            "visible": true,
+            "lines": [
+              2,
+              2
+            ]
+          }
+        },
+        {
+          "code": {
+            "visible": true,
+            "lines": [
+              3,
+              3
+            ]
+          }
+        }
+      ]
+    },
+    "no_focus": {
+      "title": "",
+      "objects": [
+        {
+          "id": "code",
+          "primitive": "code",
+          "params": {
+            "code": "a = 1\nb = 2\nc = a + b\nprint(c)",
+            "language": ""
+          },
+          "hidden": false
+        }
+      ],
+      "steps": [
+        {
+          "id": "s1",
+          "say": "Overview."
+        }
+      ],
+      "states": [
+        {
+          "code": {
+            "visible": true,
+            "lines": null
+          }
+        }
+      ]
+    }
+  }
+}
