@@ -1,8 +1,8 @@
 //! Port of `server/src/socra_server/ports.py`: the interfaces adapters implement.
 //!
 //! Backends are chosen at runtime, so every trait is object-safe (`Box<dyn …>`, `Arc<dyn …>`).
-//! Methods that do I/O return `Result<_, BoxError>`; methods whose Python contract reports failure
-//! in the return value (`check`, `send`) stay infallible.
+//! Methods that do I/O return `Result<_, BoxError>`; `send` reports failure in its event stream
+//! (`AgentError`), so it stays infallible.
 
 use std::future::Future;
 use std::path::Path;
@@ -18,7 +18,7 @@ use crate::domain::agent::{
 };
 use crate::domain::modes::Mode;
 
-/// The error type of every fallible port method.
+/// Rust: the error type of every fallible port method; Python raised exceptions instead.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Synthesize text to WAV bytes.
@@ -36,7 +36,7 @@ pub trait SpeechRecognizer: Send + Sync {
 
 /// Ask the user about a tool call; `true` allows it, `false` denies it.
 ///
-/// Python called the object itself (`__call__`); here the method is `decide`. Any async closure
+/// Rust: Python called the object itself (`__call__`); here the method is `decide`. Any async closure
 /// `Fn(PermissionRequest) -> impl Future<Output = bool>` is a `PermissionDecider`.
 #[async_trait]
 pub trait PermissionDecider: Send + Sync {
@@ -57,6 +57,7 @@ where
 /// One agent session in one working folder.
 #[async_trait]
 pub trait AgentConversation: Send + Sync {
+    /// Rust: infallible; a failure is an `AgentError` event, as in Python.
     /// Send one user turn and stream its events; the stream ends after `ReplyDone` or `AgentError`.
     fn send(&self, text: &str) -> BoxStream<'_, AgentEvent>;
 
@@ -129,6 +130,7 @@ pub trait SocraToolbox: Send + Sync {
 /// An agent Socra can drive (Claude Code first; Pi or a direct API later).
 #[async_trait]
 pub trait AgentBackend: Send + Sync {
+    // Rust: `id`, `label`, `supports_modes` and `models` are methods; Python had attributes.
     fn id(&self) -> &str;
 
     fn label(&self) -> &str;
@@ -139,7 +141,10 @@ pub trait AgentBackend: Send + Sync {
     fn models(&self) -> Vec<ModelOption>;
 
     /// Report whether the backend can run now, without starting a session.
-    async fn check(&self) -> BackendStatus;
+    ///
+    /// Rust: fallible. Python implementations report most problems in the returned status but may also raise;
+    /// the `BackendRegistry` turns a raised error into an unreachable status. Hence fallible here.
+    async fn check(&self) -> Result<BackendStatus, BoxError>;
 
     /// Start a conversation; `decide_permission` answers tool calls that need approval.
     ///
