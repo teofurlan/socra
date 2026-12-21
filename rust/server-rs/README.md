@@ -9,6 +9,7 @@ diff against. Each module is pinned by Rust tests translated from the unit's pyt
 | --- | --- | --- |
 | `ports` | `server/src/socra_server/ports.py` | (interfaces only) |
 | `walkthrough` | `server/src/socra_server/walkthrough.py` | `server/tests/test_walkthrough_runner.py` |
+| `agent_registry` | `server/src/socra_server/agent_registry.py` | `server/tests/test_agent_registry.py` |
 | `domain::agent` | `server/src/socra_server/domain/agent.py` (dataclasses) | |
 | `domain::modes` | `server/src/socra_server/domain/modes.py` (`Mode` only) | |
 | `domain::walkthrough` | `server/src/socra_server/domain/walkthrough.py` (`Command`, `StepCursor`) | |
@@ -57,10 +58,28 @@ differences; each is also marked `Rust:` in the source.
 - Constructors (`new`, `with_message`) replace dataclass defaults; there is no `Default`.
 - `BackendState` and `ModeId` are enums (Python's `Literal` strings); `as_str` gives the Python text.
 - `Mode.tools` is a `BTreeSet<String>` (Python's `frozenset`), so it iterates in order.
-- Methods that do I/O or can fail return `Result<_, BoxError>`; those whose Python contract
-  reports failure in the return value (`check`, `send`) stay infallible.
+- Methods that do I/O or can fail return `Result<_, BoxError>`. `send` reports failure in its
+  event stream (`AgentError`), so it stays infallible. `AgentBackend::check` is fallible: Python
+  implementations report most problems in the returned status but may also raise, and the registry
+  turns a raised error into an unreachable status.
 - `PermissionDecider::decide` replaces calling the object (`__call__`); any async closure is one.
 - `AgentBackend` attributes (`id`, `label`, `supports_modes`, `models`) are methods.
+
+### `agent_registry`
+
+- **Errors are values.** `BackendRegistry::new` returns `Err(DuplicateBackendId)` and `resolve`
+  returns `Err(UnknownSelection)` where Python raised `ValueError`; each `Display` text equals
+  Python's `str(exc)`, including the `{x!r}` quoting.
+- **`resolve` returns an `Arc`** handle to the backend instead of the object itself; compare
+  handles with `Arc::ptr_eq`.
+- **A failing `check`** (`Err`) becomes an `unreachable` status carrying the error's text, with a
+  `tracing` warning, like Python's `except Exception`. A panic is not caught.
+- **Order and concurrency.** A `Vec` plus an id index replaces the insertion-ordered dict;
+  `join_all` replaces `asyncio.gather`, so the checks run concurrently and the results keep the
+  registration order.
+- **`repr` of unassigned characters.** The private `py_repr` escapes control, separator, format
+  (Unicode 16.0, as in Python 3.14) and private-use characters like Python, but keeps an
+  unassigned character (such as U+2065) as is where Python escapes it.
 
 ### Matching Python on purpose
 

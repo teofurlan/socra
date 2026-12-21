@@ -125,8 +125,8 @@ impl AgentBackend for FakeBackend {
     fn models(&self) -> Vec<ModelOption> {
         vec![ModelOption::new("m1", "Model 1")]
     }
-    async fn check(&self) -> BackendStatus {
-        BackendStatus::new(BackendState::Ready)
+    async fn check(&self) -> Result<BackendStatus, BoxError> {
+        Ok(BackendStatus::new(BackendState::Ready))
     }
     async fn open(
         &self,
@@ -188,7 +188,7 @@ async fn a_backend_opens_a_conversation_through_trait_objects() {
         ("fake", "Fake", true)
     );
     assert_eq!(backend.models(), vec![ModelOption::new("m1", "Model 1")]);
-    assert!(backend.check().await.ready());
+    assert!(backend.check().await.unwrap().ready());
 
     let allow: Arc<dyn PermissionDecider> = Arc::new(|_request: PermissionRequest| async { true });
     let toolbox: Arc<dyn SocraToolbox> = Arc::new(FakeToolbox);

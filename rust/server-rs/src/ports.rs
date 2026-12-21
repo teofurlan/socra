@@ -1,8 +1,8 @@
 //! Port of `server/src/socra_server/ports.py`: the interfaces adapters implement.
 //!
 //! Backends are chosen at runtime, so every trait is object-safe (`Box<dyn …>`, `Arc<dyn …>`).
-//! Methods that do I/O return `Result<_, BoxError>`; methods whose Python contract reports failure
-//! in the return value (`check`, `send`) stay infallible.
+//! Methods that do I/O return `Result<_, BoxError>`; `send` reports failure in its event stream
+//! (`AgentError`), so it stays infallible.
 
 use std::future::Future;
 use std::path::Path;
@@ -139,7 +139,10 @@ pub trait AgentBackend: Send + Sync {
     fn models(&self) -> Vec<ModelOption>;
 
     /// Report whether the backend can run now, without starting a session.
-    async fn check(&self) -> BackendStatus;
+    ///
+    /// Python implementations report most problems in the returned status but may also raise;
+    /// the `BackendRegistry` turns a raised error into an unreachable status. Hence fallible here.
+    async fn check(&self) -> Result<BackendStatus, BoxError>;
 
     /// Start a conversation; `decide_permission` answers tool calls that need approval.
     ///
