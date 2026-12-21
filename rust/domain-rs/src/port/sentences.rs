@@ -357,7 +357,17 @@ mod tests {
             split("Dr. Smith vino. J. Smith no."),
             ["Dr. Smith vino.", "J. Smith no."]
         );
-        assert_eq!(split("El sr. López llegó."), ["El sr. López llegó."]);
+    }
+
+    #[test]
+    fn spanish_abbreviations_hold_only_when_spanish_is_active() {
+        // The language's own abbreviations come from SOCRA_LANGUAGE at start.
+        let expected: &[&str] = if super::super::speech::LANGUAGE.code == "es" {
+            &["El sr. López llegó."]
+        } else {
+            &["El sr.", "López llegó."]
+        };
+        assert_eq!(split("El sr. López llegó."), expected);
     }
 
     #[test]
