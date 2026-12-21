@@ -13,6 +13,8 @@ use crate::pyfmt::py_str_repr;
 
 /// The selection names a backend or model this server does not offer.
 ///
+/// Rust: an error value, returned by `resolve`; Python raised `ValueError`.
+///
 /// The `Display` text equals Python's `str(exc)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownSelection {
@@ -28,6 +30,8 @@ impl fmt::Display for UnknownSelection {
 impl std::error::Error for UnknownSelection {}
 
 /// Two backends were registered under the same id (Python raised a bare `ValueError`).
+///
+/// Rust: an error value, returned by `BackendRegistry::new`.
 ///
 /// The `Display` text equals Python's `str(exc)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +85,7 @@ impl BackendRegistry {
 
     /// List every backend with its models and current status, in registration order.
     ///
-    /// The checks run concurrently (Python `asyncio.gather`).
+    /// Rust: the checks run concurrently with `join_all`, which replaces `asyncio.gather`.
     pub async fn describe(&self) -> Vec<BackendInfo> {
         let statuses = join_all(self.backends.iter().map(|b| Self::status(b.as_ref()))).await;
         self.backends
@@ -132,6 +136,8 @@ impl BackendRegistry {
 
     async fn status(backend: &dyn AgentBackend) -> BackendStatus {
         // A failing check must not hide the other backends from the selector.
+        // Rust: an `Err` stands for the exception Python's `except Exception` caught; a panic is
+        // not caught.
         match backend.check().await {
             Ok(status) => status,
             Err(error) => {

@@ -43,8 +43,9 @@ const BAD_ATTEMPT_RECORD: &str =
 const BAD_ATTEMPT_SKIP: &str =
     "The attempt must be the whole number next_card gave; nothing was skipped.";
 
-/// What a tool does with the agent's JSON arguments (`ToolHandler`). Python's `dict[str, Any]`
-/// is a JSON object here.
+/// What a tool does with the agent's JSON arguments (`ToolHandler`).
+///
+/// Rust: an `Arc`ed async closure over a `serde_json` object; Python's was `dict[str, Any]`.
 pub type ToolHandler = Arc<
     dyn for<'a> Fn(
             &'a dyn SocraToolbox,
@@ -55,6 +56,8 @@ pub type ToolHandler = Arc<
 >;
 
 /// One tool: backend-neutral, so each backend adapter wraps it its own way.
+///
+/// Rust: the schema is a `serde_json::Value` (key order kept) and the handler a `ToolHandler`.
 #[derive(Clone)]
 pub struct ToolSpec {
     pub id: &'static str,
@@ -349,7 +352,8 @@ fn spec(
     }
 }
 
-/// `TOOL_SPECS` for an agent that replies in `language`, in Python's order. Only the
+/// `TOOL_SPECS` for an agent that replies in `language`, in Python's order.
+/// Rust: the language is an argument; Python's constant read it at import. Only the
 /// `scene_guide` handler depends on the language; no description or schema does.
 pub fn tool_specs_in(language: Language) -> Vec<ToolSpec> {
     vec![
@@ -590,6 +594,8 @@ pub fn tool_specs_in(language: Language) -> Vec<ToolSpec> {
 }
 
 /// `TOOL_SPECS` in the process language (`SOCRA_LANGUAGE`, read once).
+///
+/// Rust: a function over a `OnceLock`, since the specs are built at first use, not at import.
 pub fn tool_specs() -> &'static [ToolSpec] {
     static SPECS: OnceLock<Vec<ToolSpec>> = OnceLock::new();
     SPECS.get_or_init(|| tool_specs_in(language()))
@@ -611,6 +617,8 @@ pub fn specs_for(mode: &Mode) -> Vec<&'static ToolSpec> {
 // --- the callback toolbox ------------------------------------------------------------------------
 
 /// An async callback: `Callable[[A], Awaitable[R]]`. Build one with [`callback`].
+///
+/// Rust: a boxed closure that owns its arguments and returns a `Result`.
 pub type Callback<A, R> = Box<dyn Fn(A) -> BoxFuture<'static, Result<R, BoxError>> + Send + Sync>;
 
 /// Box an async closure as a [`Callback`].
@@ -623,6 +631,8 @@ where
 }
 
 /// The deck tools of a `DeckSession`, which `CallbackToolbox.decks` uses duck-typed in Python.
+///
+/// Rust: a trait, since the methods are no longer found by name at run time.
 #[async_trait]
 pub trait DeckTools: Send + Sync {
     /// Grade a drawn card: `(accepted, text for the agent)`. A refused verdict changes nothing.
@@ -652,6 +662,8 @@ pub trait DeckTools: Send + Sync {
 }
 
 /// A toolbox built from async callbacks, so the app wires it without a type of its own.
+///
+/// Rust: the callbacks are boxed closures and `decks` an `Option<Arc<dyn DeckTools>>`.
 pub struct CallbackToolbox {
     pub switch: Callback<String, String>,
     pub record: Callback<(String, String, String), String>,

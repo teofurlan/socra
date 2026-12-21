@@ -139,6 +139,7 @@ pub fn example(topic: &str) -> Option<Value> {
     }
 }
 
+/// Rust: the language is an argument (ADR-007); `scene_guide` uses the process language.
 /// `scene_guide(topic)` in `language`: the guide for one entry point (rules, advice, format
 /// reference and an example scene as compact JSON), or a message naming the valid topics.
 pub fn scene_guide_in(language: Language, topic: &str) -> String {

@@ -1,8 +1,10 @@
 //! Port of `server/src/socra_server/domain/agent.py`: pure domain types for agent mode.
 //!
-//! Python defaults are kept as `new` constructors that take the required fields only.
+//! Rust: Python defaults are kept as `new` constructors that take the required fields only.
 
 /// Whether a backend can run (`BackendState = Literal["ready", "not_configured", "unreachable"]`).
+///
+/// Rust: an enum, where Python used the three strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BackendState {
     Ready,

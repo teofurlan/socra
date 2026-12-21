@@ -10,6 +10,8 @@ use crate::domain::speech::{Language, language};
 use crate::pyfmt::py_str_repr;
 
 /// The id of a mode (`ModeId = Literal["agent", "mentor", "exam"]`).
+///
+/// Rust: an enum; `as_str` gives the Python text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModeId {
     Agent,
@@ -36,6 +38,7 @@ pub struct Mode {
     /// Appended to the backend's own system prompt for the whole session.
     pub instructions: String,
     /// Ids of the Socra tools the mode exposes (see `socra_tools.TOOL_SPECS`).
+    /// Rust: a `BTreeSet` where Python had a `frozenset`, so it iterates in order.
     pub tools: BTreeSet<String>,
     /// Closing instruction of the handoff seed when the user said nothing during the switch.
     pub opening: String,
@@ -82,6 +85,8 @@ pub const NEXT_CARD: &str = "next_card";
 pub const DEFAULT_MODE: ModeId = ModeId::Mentor;
 
 /// `UnknownMode`: the mode id is not one Socra offers. `Display` is Python's `str(exc)`.
+///
+/// Rust: an error value, returned by `get_mode`; Python raised it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownMode(pub String);
 
@@ -111,6 +116,8 @@ const SCENE_CHECK: &str = concat!(
 
 /// `VOICE_RULES`: what every spoken reply must follow, in a project session and in a plain agent
 /// session (Pi).
+///
+/// Rust: a function of the language; Python's constant read it at import (ADR-007).
 pub fn voice_rules(language: Language) -> String {
     let name = language.name();
     format!(
@@ -162,6 +169,8 @@ fn common(language: Language) -> String {
 }
 
 /// `MODES` in `language`, in Python's order: agent, mentor, exam.
+///
+/// Rust: a function of the language (ADR-007).
 pub fn mode_catalogue(language: Language) -> Vec<Mode> {
     let common = common(language);
     // The coding agent: no read-only rule and no scene tools. Permissions are the backend's own
@@ -261,6 +270,8 @@ pub fn modes() -> &'static [Mode] {
 }
 
 /// `get_mode(mode_id)` in the process language.
+///
+/// Rust: returns `Result<_, UnknownMode>` where Python raised, and a reference into `modes()`.
 pub fn get_mode(mode_id: &str) -> Result<&'static Mode, UnknownMode> {
     modes()
         .iter()
