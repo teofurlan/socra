@@ -422,7 +422,8 @@ impl WalkthroughRunner {
         match body {
             Err(RunError::Cancelled) => self.close_cancelled().await,
             Err(err) => {
-                self.close_failed(err, index + 1, total, "Replay failed", cancel)
+                // Saturating: Python's int cannot overflow; `usize::MAX` reports itself.
+                self.close_failed(err, index.saturating_add(1), total, "Replay failed", cancel)
                     .await
             }
             ok => ok,

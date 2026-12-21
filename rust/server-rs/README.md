@@ -40,7 +40,8 @@ differences; each is also marked `Rust:` in the source.
 - **Cancel while `end("completed")` is sent.** The page gets `ended/completed`, then
   `ended/stopped`, and `run` returns `Err(Cancelled)`: the same as Python (pinned by a test).
 - **`replay` takes `index: usize`.** Python accepts a negative index, which wraps; the caller must
-  validate the index. An index past the scene is an `error` result, as in Python.
+  validate the index. An index past the scene is an `error` result, as in Python; at
+  `usize::MAX` the reported `step` saturates at `usize::MAX`, where Python's `index + 1` is exact.
 - **`seq` is `u64`.** Python's is an unbounded `int`.
 - **`Gone` when the command channel closes.** The sender lives as long as the run, so this is
   unreachable while a run is active.

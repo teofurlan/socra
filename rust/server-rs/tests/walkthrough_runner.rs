@@ -832,6 +832,22 @@ async fn a_replay_outside_the_scene_is_an_error_result() {
     assert!(!runner.active());
 }
 
+/// Python's int does not overflow, so `index + 1` is exact there; Rust reports the largest
+/// `usize` instead of panicking or wrapping to 0.
+#[tokio::test(start_paused = true)]
+async fn a_replay_at_the_largest_index_is_an_error_result_without_overflow() {
+    let page = Page::new();
+    let runner = make_runner(&page);
+    let task = spawn_replay(&runner, make_walkthrough(2), usize::MAX, None, None);
+    let result = finished(task).await;
+    assert_eq!(
+        result,
+        json!({"status": "error", "step": usize::MAX, "total": 2, "message": "tuple index out of range"})
+    );
+    assert_eq!(page.last_state(), "idle");
+    assert!(!runner.active());
+}
+
 #[tokio::test(start_paused = true)]
 async fn cancelling_closes_the_page_panel_and_resets_the_runner() {
     let page = Page::held();
