@@ -4,4 +4,5 @@
 pub mod agent_registry;
 pub mod domain;
 pub mod ports;
+pub mod pyfmt;
 pub mod walkthrough;
