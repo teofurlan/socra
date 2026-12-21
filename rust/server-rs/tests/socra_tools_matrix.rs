@@ -167,33 +167,113 @@ async fn every_handler_does_what_python_does_over_the_matrix_in_spanish() {
     .await;
 }
 
-#[test]
-fn the_unrepresentable_matrix_cases_are_exactly_the_documented_ones() {
-    // Ints beyond u64, NaN and Infinity (a `serde_json::Value` holds none of them), and the
-    // OverflowError that `int(inf)` raises in Python is the only exception any case records.
-    let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/handler_matrix_en.json")).expect("JSON");
+/// Every matrix case Rust skips, as Python's `repr` of its arguments. Each holds a value a
+/// `serde_json::Value` does not keep as Python does (README, "Values a `serde_json::Value` cannot
+/// hold"): `inf`, `-inf` or `nan` (`json.loads` accepts them, `serde_json` does not), or an int
+/// outside `i64::MIN..=u64::MAX` (`-9223372036854775809`, `2**64` = `18446744073709551616`,
+/// `2**70` = `1180591620717411303424` and `-2**70`), which arrives as a rounded float. They are
+/// listed whole, so a case that is added or dropped fails the test. `int(inf)` raises
+/// `OverflowError`, the only exception any case records.
+const UNREPRESENTABLE: [&str; 58] = [
+    "{'attempt': -1180591620717411303424}",
+    "{'attempt': -9223372036854775809}",
+    "{'attempt': -inf}",
+    "{'attempt': 1180591620717411303424}",
+    "{'attempt': 18446744073709551616}",
+    "{'attempt': inf}",
+    "{'attempt': nan}",
+    "{'deck': 'd', 'mode': 1180591620717411303424}",
+    "{'deck': 'd', 'new_limit': -1180591620717411303424}",
+    "{'deck': 'd', 'new_limit': -9223372036854775809}",
+    "{'deck': 'd', 'new_limit': -inf}",
+    "{'deck': 'd', 'new_limit': 1180591620717411303424}",
+    "{'deck': 'd', 'new_limit': 18446744073709551616}",
+    "{'deck': 'd', 'new_limit': inf}",
+    "{'deck': 'd', 'new_limit': nan}",
+    "{'deck': 'd', 'subdeck': 1180591620717411303424}",
+    "{'deck': 1180591620717411303424}",
+    "{'mode': 1180591620717411303424}",
+    "{'path': 1180591620717411303424}",
+    "{'query': 'auth', 'limit': -1180591620717411303424}",
+    "{'query': 'auth', 'limit': -9223372036854775809}",
+    "{'query': 'auth', 'limit': -inf}",
+    "{'query': 'auth', 'limit': 1180591620717411303424}",
+    "{'query': 'auth', 'limit': 18446744073709551616}",
+    "{'query': 'auth', 'limit': inf}",
+    "{'query': 'auth', 'limit': nan}",
+    "{'query': 1180591620717411303424}",
+    "{'question': 'Q', 'verdict': 'correct', 'note': 1180591620717411303424}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'attempt': -1180591620717411303424}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'attempt': -9223372036854775809}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'attempt': -inf}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'attempt': 1180591620717411303424}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'attempt': 18446744073709551616}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'attempt': inf}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'attempt': nan}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'card': 'c1', 'attempt': -1180591620717411303424}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'card': 'c1', 'attempt': -9223372036854775809}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'card': 'c1', 'attempt': -inf}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'card': 'c1', 'attempt': 1180591620717411303424}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'card': 'c1', 'attempt': 18446744073709551616}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'card': 'c1', 'attempt': inf}",
+    "{'question': 'Q', 'verdict': 'partial', 'note': 'n', 'card': 'c1', 'attempt': nan}",
+    "{'question': 1180591620717411303424, 'verdict': 'correct', 'note': 'n'}",
+    "{'question': 1180591620717411303424, 'verdict': 'incorrect', 'note': 1180591620717411303424, 'card': 'c1'}",
+    "{'skip': True, 'attempt': -1180591620717411303424}",
+    "{'skip': True, 'attempt': -9223372036854775809}",
+    "{'skip': True, 'attempt': -inf}",
+    "{'skip': True, 'attempt': 1180591620717411303424}",
+    "{'skip': True, 'attempt': 18446744073709551616}",
+    "{'skip': True, 'attempt': inf}",
+    "{'skip': True, 'attempt': nan}",
+    "{'verdict': 'correct', 'card': ' c9 ', 'attempt': -1180591620717411303424}",
+    "{'verdict': 'correct', 'card': ' c9 ', 'attempt': -9223372036854775809}",
+    "{'verdict': 'correct', 'card': ' c9 ', 'attempt': -inf}",
+    "{'verdict': 'correct', 'card': ' c9 ', 'attempt': 1180591620717411303424}",
+    "{'verdict': 'correct', 'card': ' c9 ', 'attempt': 18446744073709551616}",
+    "{'verdict': 'correct', 'card': ' c9 ', 'attempt': inf}",
+    "{'verdict': 'correct', 'card': ' c9 ', 'attempt': nan}",
+];
+
+fn unrepresentable_in(fixture: &str) -> (BTreeSet<String>, usize) {
+    let fixture: Value = serde_json::from_str(fixture).expect("JSON");
+    let mut skipped = BTreeSet::new();
+    let mut total = 0;
     for case in fixture["cases"].as_array().expect("a list") {
         let repr = case["args_repr"].as_str().expect("text");
         if case["representable"] == false {
-            let reason = repr.contains("inf")
-                || repr.contains("nan")
-                || [
-                    "2**64",
-                    "18446744073709551616",
-                    "1180591620717411303424",
-                    "-1180591620717411303424",
-                    "-9223372036854775809",
-                ]
-                .iter()
-                .any(|big| repr.contains(big));
-            assert!(reason, "{repr}");
+            total += 1;
+            skipped.insert(repr.to_string());
         }
         if let Some(error) = case["result"].get("error") {
             assert_eq!(case["representable"], false, "{repr}");
-            assert_eq!(error["class"], "OverflowError");
+            assert!(repr.contains("inf"), "{repr}");
+            assert_eq!(error["class"], "OverflowError", "{repr}");
             assert_eq!(error["message"], "cannot convert float infinity to integer");
         }
+    }
+    (skipped, total)
+}
+
+#[test]
+fn the_unrepresentable_matrix_cases_are_exactly_the_documented_ones() {
+    let documented: BTreeSet<String> = UNREPRESENTABLE.iter().map(|s| (*s).to_string()).collect();
+    assert_eq!(
+        documented.len(),
+        UNREPRESENTABLE.len(),
+        "a duplicate in the list"
+    );
+    for (language, fixture) in [
+        ("en", include_str!("fixtures/handler_matrix_en.json")),
+        ("es", include_str!("fixtures/handler_matrix_es.json")),
+    ] {
+        let (skipped, total) = unrepresentable_in(fixture);
+        assert_eq!(
+            total,
+            skipped.len(),
+            "{language}: two skipped cases share arguments"
+        );
+        assert_eq!(skipped, documented, "{language}");
     }
 }
 
