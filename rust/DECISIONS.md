@@ -106,3 +106,20 @@ of language-specific behavior asserts the result for whichever language is activ
 
 Consequences: The recordings pin the Spanish behavior only. English-specific paths are covered by
 the Rust tests and the Python suite, not by recorded cases; a second recording in English is open.
+
+## ADR-008: A unit's bridge ports only what a recording can verify
+
+Status: accepted (2026-12-20)
+
+Context: `bridge` ported 19 functions and the `SentenceSplitter` class of `domain/`. It kept 14
+public functions and about 45 classes in Python, because a recording cannot hold them: dataclasses,
+class-instance arguments or returns, and callable parameters. `rust/domain-rs/README.md` lists each
+kept item with its reason. Of those, only `render_seed` and `validate_targets` were kept by hand
+(`--keep`); `bridge` kept the rest on its own.
+
+Decision: A wave counts as done when its recordable surface passes `gate`. The kept items stay in
+Python until the lift of the unit that calls them. They are then written in Rust by hand and pinned
+by Rust tests and the Python suite, not by recorded cases.
+
+Consequences: About a third of the domain's public functions, and all of its dataclasses, still run
+in Python after wave 0. `MAP.md` reports both numbers for each unit.
